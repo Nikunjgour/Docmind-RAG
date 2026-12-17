@@ -1,0 +1,6 @@
+services:
+  mongo:
+    image: mongodb/mongodb-atlas-local:8.0
+    container_name: rag_mongo
+    ports:
+      - "27017:27017"
