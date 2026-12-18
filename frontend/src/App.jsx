@@ -1,74 +1,157 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Menu, Moon, Sun, X, FileText } from "lucide-react";
+import { request, sessionId, upload } from "./api";
+import Sidebar from "./Sidebar";
+import { Conversation, Composer } from "./Chat";
+import "@fontsource-variable/inter/index.css";
 import "./App.css";
 
-const API = "http://localhost:4000";
+const system = window.matchMedia("(prefers-color-scheme: dark)");
 
 export default function App() {
-  const [file, setFile] = useState(null);
-  const [uploadMsg, setUploadMsg] = useState("");
-  const [question, setQuestion] = useState("");
-  const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [dark, setDark] = useState(() => (localStorage.getItem("docmind-theme") || (system.matches ? "dark" : "light")) === "dark");
+  const [doc, setDoc] = useState();
+  const [messages, setMessages] = useState([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState("loading");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [progress, setProgress] = useState(0);
+  const [pending, setPending] = useState(null);
+  const drawer = useRef(null);
+  const confirm = useRef(null);
+  const picker = useRef(null);
+  const input = useRef(null);
 
-  async function handleUpload() {
-    const formData = new FormData();
-    formData.append("file", file);
-    setUploadMsg("Upload ho raha hai...");
+  useEffect(() => {
+    load();
+    const sync = () => {
+      if (!localStorage.getItem("docmind-theme")) setDark(system.matches);
+    };
+    system.addEventListener("change", sync);
+    return () => system.removeEventListener("change", sync);
+  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(""), 4000);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  async function run(action, task) {
+    setBusy(action);
+    setError("");
+    setNotice("");
     try {
-      const res = await fetch(`${API}/upload`, { method: "POST", body: formData });
-      const data = await res.json();
-      setUploadMsg(res.ok ? `${data.chunksSaved} chunks save ho gaye` : data.error);
-    } catch {
-      setUploadMsg("Backend se connect nahi hua");
+      await task();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
     }
   }
 
-  async function handleAsk() {
-    setLoading(true);
-    setResult(null);
-    try {
-      const res = await fetch(`${API}/ask`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
-      });
-      const data = await res.json();
-      setResult(res.ok ? data : { answer: data.error, sources: [] });
-    } catch {
-      setResult({ answer: "Backend se connect nahi hua", sources: [] });
-    }
-    setLoading(false);
+  function load() {
+    run("loading", async () => setDoc(await request("/document")));
   }
 
-  return (
-    <div className="container">
-      <h1>Mini RAG</h1>
-      <div className="card">
-        <h2>1. Document upload karo</h2>
-        <input type="file" accept=".pdf,.txt" onChange={(e) => setFile(e.target.files[0])} />
-        <button onClick={handleUpload} disabled={!file}>Upload</button>
-        <p className="msg">{uploadMsg}</p>
-      </div>
-      <div className="card">
-        <h2>2. Sawal pucho</h2>
-        <input type="text" placeholder="Jaise: refund kitne din me milta hai?"
-          value={question} onChange={(e) => setQuestion(e.target.value)} />
-        <button onClick={handleAsk} disabled={!question || loading}>
-          {loading ? "Soch raha hu..." : "Pucho"}
-        </button>
-      </div>
-      {result && (
-        <div className="card">
-          <h2>Jawab</h2>
-          <p className="answer">{result.answer}</p>
-          {result.sources.map((s, i) => (
-            <div className="source" key={i}>
-              <span className="score">Score {s.score}</span> | {s.source}
-              <div>{s.content}</div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+  function clear() {
+    setMessages([]);
+    setDraft("");
+    requestAnimationFrame(() => input.current?.focus());
+  }
+
+  function reset(remove) {
+    drawer.current.close();
+    run("reset", async () => {
+      await request(remove ? "/document" : "/chat/" + sessionId, "DELETE");
+      if (remove) setDoc(null);
+      clear();
+      setNotice(remove ? "Document removed" : "New chat started");
+    });
+  }
+
+  function choose(file) {
+    if (!file || busy || doc === undefined) return;
+    drawer.current.close();
+    if (!/\.(pdf|txt)$/i.test(file.name) || !file.size || file.size > 10485760) {
+      setNotice("");
+      return setError("Choose a non-empty PDF or TXT file up to 10 MB.");
+    }
+    if (!doc) return submitFile(file);
+    setPending(file);
+    confirm.current.showModal();
+  }
+
+  function submitFile(file) {
+    setProgress(0);
+    run("upload", async () => {
+      const info = await upload(file, setProgress);
+      setDoc(info);
+      if (!info.skipped) clear();
+      setNotice(info.skipped ? "This file is already loaded." : "Document ready to chat");
+    });
+  }
+
+  function send(value) {
+    const message = value.trim();
+    if (!message || busy || doc === undefined) return;
+    setDraft("");
+    setMessages([...messages, { message }]);
+    run("chat", async () => {
+      try {
+        const reply = await request("/chat", "POST", { sessionId, message });
+        setMessages([...messages, { message }, reply]);
+      } catch (err) {
+        setMessages(messages);
+        setDraft(value);
+        throw err;
+      } finally {
+        requestAnimationFrame(() => input.current?.focus());
+      }
+    });
+  }
+
+  const browse = () => picker.current.click();
+  const locked = busy || (doc === undefined ? "offline" : "");
+  const sidebar = <Sidebar {...{ doc, busy: locked, reset, choose, browse }} close={() => drawer.current.close()} />;
+  const themeLabel = dark ? "Switch to light mode" : "Switch to dark mode";
+  return <div className="app" data-theme={dark ? "dark" : "light"}>
+    <input ref={picker} type="file" hidden accept=".pdf,.txt" onChange={e => {
+      choose(e.target.files[0]);
+      e.target.value = "";
+    }} />
+    <div className="rail">{sidebar}</div>
+    <dialog className="drawer" aria-label="Chat menu" ref={drawer} onClick={e => {
+      if (e.target === drawer.current) drawer.current.close();
+    }}>{sidebar}</dialog>
+    <dialog className="confirm" ref={confirm} onClose={() => setPending(null)} aria-labelledby="replace">
+      <h2 id="replace">Replace document?</h2>
+      <p>Replace {doc?.file} with {pending?.name}? Changing files clears the conversation.</p>
+      <div><button onClick={() => confirm.current.close()}>Cancel</button>
+      <button className="primary" onClick={() => { confirm.current.close(); submitFile(pending); }}>Replace</button></div>
+    </dialog>
+    <main>
+      <header>
+        <button className="icon mobile" aria-label="Open menu" onClick={() => drawer.current.showModal()}><Menu /></button>
+        <span className="badge" title={doc?.file}>{doc ? <FileText size={15}/> : <i/>}
+          <span>{busy === "loading" ? "Connecting…" : doc === undefined ? "Disconnected" : doc ? "Chatting with: " + doc.file : "General chat"}</span>
+        </span>
+        <button className="icon theme" title={themeLabel} aria-label={themeLabel} onClick={() => {
+          localStorage.setItem("docmind-theme", dark ? "light" : "dark");
+          setDark(!dark);
+        }}>{dark ? <Sun/> : <Moon/>}</button>
+      </header>
+      <Conversation {...{ messages, busy: locked, doc, send }} />
+      <footer>
+        {busy === "upload" && <div className="status" role="status">
+          {progress === 100 ? "Indexing document…" : "Uploading " + progress + "%"}
+          <progress value={progress} max="100" aria-label="Upload progress"/>
+        </div>}
+        {notice && <div className="status" role="status">{notice}</div>}
+        {error && <div className="status error" role="alert">{error}
+          {doc === undefined ? <button onClick={load}>Retry</button> : <button className="icon" aria-label="Dismiss" onClick={() => setError("")}><X/></button>}</div>}
+        <Composer {...{ draft, setDraft, busy: locked, input, send, browse, doc }}/>
+      </footer>
+    </main>
+  </div>;
 }

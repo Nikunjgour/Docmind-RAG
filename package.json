@@ -1,0 +1,10 @@
+{
+  "name": "docmind-rag",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently --kill-others --names api,ui \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\""
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

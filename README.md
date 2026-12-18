@@ -1,6 +1,6 @@
 ﻿# DocMind RAG
 
-Phase A adds a two-mode chat API. Without a file, Gemini answers general questions. With a file, it searches the current PDF or TXT and answers from that document. The existing frontend still uses the single-question form. The chat redesign is Phase B.
+Without a file, Gemini answers general questions. With a file, it searches the current PDF or TXT and answers from that document. The responsive React chat includes Markdown, tool activity, expandable sources, example questions, and light and dark themes.
 
 ## Run locally
 
@@ -8,25 +8,23 @@ Use Node.js 22.13+ or 24 and the existing Atlas database. Keep the existing **ch
 
 In the ignored backend/.env, keep MONGODB_URI (including the existing database name), GEMINI_API_KEY, GEN_MODEL (a Gemini model with function calling), EMBED_MODEL (the existing embedding model supporting 768 dimensions and retrieval tasks) and PORT (default 4000). Never commit credentials.
 
-In one terminal run the backend.
+From the `rag-js` folder, install dependencies once on a fresh checkout.
 
 ```sh
-cd backend
 npm install
-npm test
+npm --prefix backend install
+npm --prefix frontend install
+```
+
+Start both servers in one terminal from `rag-js`.
+
+```sh
 npm run dev
 ```
 
-In another terminal run the frontend.
+Open http://localhost:5173. Look for `[api]` and `[ui]` in the logs. Press Ctrl+C to stop both servers. The UI connects to http://localhost:4000 by default. Set VITE_API_URL in frontend/.env without a trailing slash for another backend origin, then restart Vite.
 
-```sh
-cd frontend
-npm install
-npm run build
-npm run dev
-```
-
-Open http://localhost:5173. The current form expects http://localhost:4000. The backend runs directly in Node and needs no compilation. Use `node --check server.js` in backend for a syntax check.
+Run `npm --prefix backend test` and `npm --prefix frontend run build` from the same folder.
 
 ## API
 
@@ -50,6 +48,14 @@ Use a stable session ID of 1–128 letters, digits, hyphens or underscores. Mess
 - If evidence is missing, the intended reply is “I couldn't find that in your document. Remove the PDF to chat about anything else.” Check /search for low scores. Broad summaries may miss the threshold. Atlas indexing can lag briefly after upload.
 - This is a local, unauthenticated project. File text and messages are sent to Gemini. Use non-sensitive samples. Large documents can take time and consume embedding quota.
 
-## Phase A checks
+## Using the chat
+
+Choose a starter question or type a message. Enter sends it and Shift+Enter inserts a line break. The theme follows your system until you choose a theme with the header button.
+
+Drop a PDF or TXT onto the sidebar or use the paperclip. On phones, open the menu to manage the file. Wait for indexing after upload. Confirm before replacing a document. Expand **Sources** to inspect page numbers, similarity scores and passages.
+
+**New chat** clears the current session and keeps the file. Removing the document returns to general chat. The browser stores your session ID and theme. Refreshing the page clears the visible transcript, but the server still uses recent messages for follow-ups. Use New chat to start fresh.
+
+## Live checks
 
 Run npm test in backend for offline tests with simulated services. For live checks, use an API client with the same sessionId on each turn. Try a general follow-up, upload docs/sample.txt twice, ask about refunds, then ask an unrelated question. Replace it with a multi-page PDF and verify sources and toolsUsed. Clear the session, then remove the file and verify general chat returns.
