@@ -65,9 +65,10 @@ test("HTTP modes, memory, validation, duplicate skip, replacement and removal", 
   const server = createApp(db, ai).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
-  async function api(path, body, status = 200) {
+  async function api(path, body, status = 200, revision) {
     const options = body === null ? { method: "DELETE" } : body instanceof FormData ?
       { method: "POST", body } : body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+    if (revision) options.headers = { ...options.headers, "X-Document-Revision": revision };
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
     const json = await res.json();
     assert.equal(res.status, status, JSON.stringify(json));
@@ -89,14 +90,80 @@ test("HTTP modes, memory, validation, duplicate skip, replacement and removal", 
   await upload("bad.exe", "bad", 400);
   await upload("bad.pdf", "bad", 400);
   await upload("large.txt", new Uint8Array(10485761), 413);
-  await upload("one.txt", "refund");
+  const first = await upload("one.txt", "refund");
+  assert.ok(first.revision);
+  await api("/chat", { sessionId: "s", message: "stale" }, 412, "general");
+  const blank = await upload("blank.txt", "  \n ", 400);
+  assert.match(blank.error, /blank/);
+  assert.equal((await api("/document")).file, "one.txt");
   assert.equal((await upload("again.txt", "refund")).skipped, true);
   assert.equal(embeddings, 1);
   assert.equal((await send("refund")).mode, "document");
-  await upload("two.txt", "second");
+  const second = await upload("two.txt", "second");
+  assert.notEqual(second.revision, first.revision);
+  const stale = await api("/document", null, 412, first.revision);
+  assert.equal(stale.document.revision, second.revision);
+  const form = new FormData();
+  form.append("file", new Blob(["third"]), "three.txt");
+  const before = embeddings;
+  await api("/upload", form, 412, first.revision);
+  assert.equal(embeddings, before);
   assert.equal((await api("/document")).file, "two.txt");
   assert.equal((await api("/search?question=test"))[0].content, "second");
   assert.equal((await api("/ask", { question: "refund" })).sources[0].page, 1);
-  await api("/document", null);
+  await api("/document", null, 200, second.revision);
   assert.equal((await send("done")).mode, "general");
+});
+
+test("local browser origins work and unrelated websites cannot modify the document", async t => {
+  let writes = 0;
+  const server = createApp({ current: () => null, replaceDocument: () => writes++ }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise(resolve => server.once("listening", resolve));
+  const url = `http://127.0.0.1:${server.address().port}/document`;
+  const origin = "http://localhost:5173";
+  const res = await fetch(url, { headers: { origin } });
+  assert.equal(res.headers.get("access-control-allow-origin"), origin);
+  const denied = await fetch(url, { method: "DELETE", headers: { origin: "https://example.org" } });
+  assert.equal(denied.status, 403);
+  assert.equal(writes, 0);
+});
+
+test("document mode stops after five model turns even if calls keep coming", async () => {
+  let turns = 0;
+  const tools = { search: async () => [{ page: 2, content: "refund", score: 0.75 }] };
+  const result = await chat([], "refund?", tools, async () => {
+    turns++;
+    return search;
+  });
+  assert.equal(turns, 5);
+  assert.equal(result.answer, fallback);
+  assert.deepEqual(result.sources, []);
+});
+
+test("disconnect during embedding stops further calls and preserves the active document", async t => {
+  const { promise: started, resolve: signalStart } = Promise.withResolvers();
+  const { promise: release, resolve: resume } = Promise.withResolvers();
+  let calls = 0, writes = 0;
+  const db = { current: () => null, replaceDocument: () => writes++ };
+  const ai = { async getEmbedding() { calls++; signalStart(); await release; return [1]; } };
+  const app = createApp(db, ai);
+  const { promise: closed, resolve: signalClose } = Promise.withResolvers();
+  const server = app.listen(0, "127.0.0.1");
+  server.prependOnceListener("request", (req, res) => res.once("close", signalClose));
+  t.after(() => { resume(); server.close(); server.closeAllConnections(); });
+  await new Promise(resolve => server.once("listening", resolve));
+  const form = new FormData();
+  form.append("file", new Blob(["word ".repeat(300)]), "large.txt");
+  const controller = new AbortController();
+  const pending = fetch(`http://127.0.0.1:${server.address().port}/upload`,
+    { method: "POST", body: form, signal: controller.signal });
+  await started;
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  await closed;
+  resume();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.equal(writes, 0);
 });

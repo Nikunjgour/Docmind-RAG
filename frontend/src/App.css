@@ -148,7 +148,9 @@ progress { accent-color:var(--brand); max-width:35% }
   *,*::before,*::after { animation:none!important; transition:none!important }
 }
 
-.status.error button { text-decoration:underline; padding:4px }
+.connection { flex:1; display:grid; justify-items:center; align-content:center; gap:16px; text-align:center; padding:20px; overflow:auto }
+.connection p { color:var(--muted) }
+.connection button { padding:10px 24px }
 [data-theme=dark] .tile { filter:brightness(.9) }
 .new,.confirm .primary { background:linear-gradient(115deg,#d84820,#c93c16) }
 button,summary { transition-property:background-color,transform,color,border-color,box-shadow }

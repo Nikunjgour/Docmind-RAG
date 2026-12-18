@@ -55,8 +55,8 @@ async function extract(file, pdf) {
 
 function publicInfo(doc) {
   if (!doc) return null;
-  const { file, pageCount, chunksSaved } = doc;
-  return { file, pageCount, chunksSaved };
+  const { file, pageCount, chunksSaved, revision } = doc;
+  return { file, pageCount, chunksSaved, revision };
 }
 
 function rateLimit() {
@@ -72,7 +72,13 @@ function rateLimit() {
 
 export function createApp(db = database, ai = gemini) {
   const app = express();
-  app.use(cors(), rateLimit(), express.json({ limit: "32kb" }));
+  app.use(cors({
+    origin(origin, done) {
+      if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin))
+        return done(null, true);
+      done(new RequestError("Open DocMind from a local browser address.", 403));
+    },
+  }), rateLimit(), express.json({ limit: "32kb" }));
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0 } });
 
   // One shared document in one server process. Keep chat turns and replacements consistent.
@@ -81,7 +87,15 @@ export function createApp(db = database, ai = gemini) {
     if (busy) throw new RequestError("Another request is running. Try again shortly.", 409);
     busy = true;
     try {
-      await handler(req, res);
+      const doc = await db.current();
+      const expected = req.get("X-Document-Revision");
+      if (expected !== undefined && expected !== (doc?.revision ?? "general")) {
+        return res.status(412).json({
+          error: "The document changed in another tab. Check the current file and try again.",
+          document: publicInfo(doc),
+        });
+      }
+      await handler(req, res, doc);
     } finally {
       busy = false;
     }
@@ -90,13 +104,12 @@ export function createApp(db = database, ai = gemini) {
   app.get(["/", "/health"], (req, res) => res.json({ status: "ok" }));
   app.get("/document", async (req, res) => res.json(publicInfo(await db.current())));
 
-  app.post("/upload", upload.single("file"), exclusive(async (req, res) => {
+  app.post("/upload", upload.single("file"), exclusive(async (req, res, previous) => {
     const file = req.file;
     if (!file?.size || !/\.(pdf|txt)$/i.test(file.originalname))
       throw new RequestError("Choose a non-empty PDF or TXT file up to 10 MB.");
     const pdf = /\.pdf$/i.test(file.originalname);
     const hash = createHash("sha256").update(file.buffer).digest("hex");
-    const previous = await db.current();
     if (previous?.hash === hash && /\.pdf$/i.test(previous.file) === pdf)
       return res.json({ ...publicInfo(previous), skipped: true });
 
@@ -106,12 +119,17 @@ export function createApp(db = database, ai = gemini) {
     const chunks = [];
     for (const { page, text } of pages) {
       for (const content of makeChunks(text)) {
+        // A closed tab should not keep spending quota on the remaining chunks.
+        if (res.destroyed) return;
         const embedding = await ai.getEmbedding(content);
         chunks.push({ revision, source: file.originalname, page, content, embedding });
       }
     }
-    if (!chunks.length) throw new RequestError("No readable text found. Scanned PDFs require OCR.");
+    if (!chunks.length) throw new RequestError(pdf
+      ? "No readable text found. Try a PDF with selectable text."
+      : "This text file is blank. Choose a file with readable text.");
     const info = { file: file.originalname, pageCount: pages.length, chunksSaved: chunks.length, hash, revision };
+    if (res.destroyed) return;
     await db.replaceDocument(info, pages, chunks);
     res.json({ ...publicInfo(info), skipped: false });
   }));
@@ -134,11 +152,10 @@ export function createApp(db = database, ai = gemini) {
     res.json(doc ? await search(doc, query, k) : []);
   });
 
-  app.post(["/chat", "/ask"], exclusive(async (req, res) => {
+  app.post(["/chat", "/ask"], exclusive(async (req, res, doc) => {
     const legacy = req.path === "/ask";
     const message = question(req.body?.message ?? (legacy ? req.body?.question : undefined));
     const id = legacy && req.body.sessionId === undefined ? null : sessionId(req.body.sessionId);
-    const doc = await db.current();
     const revision = doc?.revision ?? "general";
     const history = id ? await db.history(id, revision) : [];
     const result = await ai.chat(history, message, doc && {
@@ -160,8 +177,10 @@ export function createApp(db = database, ai = gemini) {
     if (err instanceof RequestError) return res.status(err.status).json({ error: err.message });
     if (err.code === "LIMIT_FILE_SIZE" || err.type === "entity.too.large")
       return res.status(413).json({ error: "Request too large. Files must be 10 MB or smaller." });
-    if (err instanceof multer.MulterError || err.type === "entity.parse.failed" || err.message?.startsWith("Multipart:"))
-      return res.status(400).json({ error: "Check the JSON body or upload one file in the file field." });
+    if (err.type === "entity.parse.failed")
+      return res.status(400).json({ error: "Send a valid JSON body." });
+    if (err instanceof multer.MulterError || err.message?.startsWith("Multipart:") || err.message === "Unexpected end of form")
+      return res.status(400).json({ error: "Upload one complete document in the file field." });
     if (err.status === 429) return res.status(429).json({ error: "AI quota reached. Try again later." });
     console.error("Request failed", err.name, err.status);
     res.status(503).json({ error: "Cannot complete the request. Check the database and AI service." });

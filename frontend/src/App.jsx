@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Menu, Moon, Sun, X, FileText } from "lucide-react";
-import { request, sessionId, upload } from "./api";
+import { loadDocument, request, sessionId, upload } from "./api";
 import Sidebar from "./Sidebar";
 import { Conversation, Composer } from "./Chat";
 import "@fontsource-variable/inter/index.css";
@@ -11,6 +11,7 @@ const system = window.matchMedia("(prefers-color-scheme: dark)");
 export default function App() {
   const [dark, setDark] = useState(() => (localStorage.getItem("docmind-theme") || (system.matches ? "dark" : "light")) === "dark");
   const [doc, setDoc] = useState();
+  const revision = doc?.revision ?? "general";
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState("loading");
@@ -44,6 +45,10 @@ export default function App() {
     try {
       await task();
     } catch (err) {
+      if (err.currentDocument !== undefined) {
+        setDoc(err.currentDocument);
+        setMessages([]);
+      }
       setError(err.message);
     } finally {
       setBusy("");
@@ -51,7 +56,7 @@ export default function App() {
   }
 
   function load() {
-    run("loading", async () => setDoc(await request("/document")));
+    run("loading", async () => setDoc(await loadDocument()));
   }
 
   function clear() {
@@ -63,18 +68,20 @@ export default function App() {
   function reset(remove) {
     drawer.current.close();
     run("reset", async () => {
-      await request(remove ? "/document" : "/chat/" + sessionId, "DELETE");
+      await request(remove ? "/document" : "/chat/" + sessionId, "DELETE", undefined, { revision });
       if (remove) setDoc(null);
       clear();
       setNotice(remove ? "Document removed" : "New chat started");
     });
   }
 
-  function choose(file) {
-    if (!file || busy || doc === undefined) return;
+  function choose(files) {
+    if (!files.length || busy || doc === undefined) return;
     drawer.current.close();
+    setNotice("");
+    if (files.length > 1) return setError("Choose one document at a time.");
+    const file = files[0];
     if (!/\.(pdf|txt)$/i.test(file.name) || !file.size || file.size > 10485760) {
-      setNotice("");
       return setError("Choose a non-empty PDF or TXT file up to 10 MB.");
     }
     if (!doc) return submitFile(file);
@@ -85,7 +92,7 @@ export default function App() {
   function submitFile(file) {
     setProgress(0);
     run("upload", async () => {
-      const info = await upload(file, setProgress);
+      const info = await upload(file, setProgress, revision);
       setDoc(info);
       if (!info.skipped) clear();
       setNotice(info.skipped ? "This file is already loaded." : "Document ready to chat");
@@ -99,7 +106,7 @@ export default function App() {
     setMessages([...messages, { message }]);
     run("chat", async () => {
       try {
-        const reply = await request("/chat", "POST", { sessionId, message });
+        const reply = await request("/chat", "POST", { sessionId, message }, { revision });
         setMessages([...messages, { message }, reply]);
       } catch (err) {
         setMessages(messages);
@@ -117,7 +124,7 @@ export default function App() {
   const themeLabel = dark ? "Switch to light mode" : "Switch to dark mode";
   return <div className="app" data-theme={dark ? "dark" : "light"}>
     <input ref={picker} type="file" hidden accept=".pdf,.txt" onChange={e => {
-      choose(e.target.files[0]);
+      choose(e.target.files);
       e.target.value = "";
     }} />
     <div className="rail">{sidebar}</div>
@@ -133,7 +140,7 @@ export default function App() {
     <main>
       <header>
         <button className="icon mobile" aria-label="Open menu" onClick={() => drawer.current.showModal()}><Menu /></button>
-        <span className="badge" title={doc?.file}>{doc ? <FileText size={15}/> : <i/>}
+        <span className="badge" title={doc?.file}>{doc ? <FileText size={15}/> : doc === null && <i/>}
           <span>{busy === "loading" ? "Connecting…" : doc === undefined ? "Disconnected" : doc ? "Chatting with: " + doc.file : "General chat"}</span>
         </span>
         <button className="icon theme" title={themeLabel} aria-label={themeLabel} onClick={() => {
@@ -141,15 +148,21 @@ export default function App() {
           setDark(!dark);
         }}>{dark ? <Sun/> : <Moon/>}</button>
       </header>
-      <Conversation {...{ messages, busy: locked, doc, send }} />
+      {doc === undefined ? <section className="connection">
+        {busy ? <p role="status">Connecting to DocMind…</p> : <>
+          <h1>Can’t open your chat</h1>
+          <p role="alert">{error}</p>
+          <button className="primary" onClick={load}>Retry</button>
+        </>}
+      </section> : <Conversation {...{ messages, busy: locked, doc, send }} />}
       <footer>
         {busy === "upload" && <div className="status" role="status">
           {progress === 100 ? "Indexing document…" : "Uploading " + progress + "%"}
           <progress value={progress} max="100" aria-label="Upload progress"/>
         </div>}
         {notice && <div className="status" role="status">{notice}</div>}
-        {error && <div className="status error" role="alert">{error}
-          {doc === undefined ? <button onClick={load}>Retry</button> : <button className="icon" aria-label="Dismiss" onClick={() => setError("")}><X/></button>}</div>}
+        {error && doc !== undefined && <div className="status error" role="alert">{error}
+          <button className="icon" aria-label="Dismiss" onClick={() => setError("")}><X/></button></div>}
         <Composer {...{ draft, setDraft, busy: locked, input, send, browse, doc }}/>
       </footer>
     </main>

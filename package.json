@@ -2,6 +2,8 @@
   "name": "docmind-rag",
   "private": true,
   "scripts": {
+    "test": "npm --prefix backend test",
+    "build": "npm --prefix frontend run build",
     "dev": "concurrently --kill-others --names api,ui \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\""
   },
   "devDependencies": {

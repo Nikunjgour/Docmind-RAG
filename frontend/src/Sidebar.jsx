@@ -25,7 +25,7 @@ export default function Sidebar({ doc, busy, reset, browse, choose, close }) {
     <button className={"drop" + (over ? " over" : "")} disabled={!!busy} onClick={browse}
       onDragOver={e => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
-      onDrop={e => { e.preventDefault(); setOver(false); choose(e.dataTransfer.files[0]); }}>
+      onDrop={e => { e.preventDefault(); setOver(false); choose(e.dataTransfer.files); }}>
       <UploadCloud size={25}/>
       <strong>{doc ? "Replace document" : "Upload document"}</strong>
       <span>Drop a file or <b>browse</b></span>
