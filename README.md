@@ -5,6 +5,7 @@ Without a file, Gemini answers general questions. With a file, it searches the c
 ## Features
 
 - Switch between general chat and questions about one shared PDF or TXT file.
+- Ask for current weather or temperature in general chat. The **Weather · Open-Meteo** chip shows when Gemini used the weather tool.
 - Drop a document into the sidebar, follow upload progress and confirm replacements. Duplicate uploads skip embedding.
 - Ask follow-ups using the last ten messages. Start a new chat without removing the document.
 - Inspect tool activity, page numbers, matching passages and vector similarity scores.
@@ -19,7 +20,8 @@ flowchart TD
     Embed -->|768-dimensional chunk vectors| Atlas[(MongoDB Atlas)]
     API <-->|Current file, pages and session history| Atlas
     API -->|No document| General[General chat]
-    General --> Model[Gemini generation]
+    General <-->|Up to 3 turns| Model[Gemini generation]
+    General <-->|get_weather only for weather questions| Weather[Open-Meteo geocoding and forecast]
     API -->|Document loaded| Agent[Tool loop, up to 5 turns]
     Agent <-->|Tool calls and results| Model
     Agent <-->|Search query and query vector| Embed
@@ -84,6 +86,14 @@ The UI sends the current `X-Document-Revision` header on chat, upload and delete
 
 ## How it works
 
+### Weather in general chat
+
+With no file loaded, Gemini can call `get_weather(city)` for current weather or temperature. Ordinary messages get a direct reply. The backend uses [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) to find the first matching city and the [forecast API](https://open-meteo.com/en/docs) for its local day. Only the city and coordinates are sent to Open-Meteo. No additional API key is needed.
+
+The tool returns city, country, conditions, current and feels-like temperatures, humidity, wind, today's low and high, and peak precipitation probability. The two requests share a five-second timeout. Missing cities and service failures are reported to Gemini. The general chat loop allows up to three model turns. When a PDF or TXT file is loaded, Gemini can only use the document tools.
+
+### Document chat
+
 - One file is shared across sessions. Upload again after upgrading to populate page metadata. The first successful upload replaces all legacy chunks. Removing the document also clears all chunks. Use only the intended project database.
 - Matching SHA-256 hashes skip indexing. Otherwise the server extracts numbered pages (TXT is one page), splits around paragraphs and sentences with a 500-character target and about 100 characters of overlap, then embeds each chunk. A transaction deletes the previous data before inserting the replacement. File changes clear chat histories. Scans without text need OCR.
 - Each session keeps ten recent messages. In document mode Gemini writes a search query from the conversation. The server requires a top-three score of at least 0.75 before allowing a grounded answer. It can provide the first page and metadata or read up to ten pages per call. The loop allows five model turns. Sources are vector matches. Page reads have no independent similarity score.
@@ -109,6 +119,7 @@ Drop a PDF or TXT onto the sidebar or use the paperclip. On phones, open the men
 
 Use disposable samples. Replacing or removing a file clears history across all sessions. Live requests use Gemini quota.
 
+- [ ] In **General chat**, send “weather of Indore” and look for the weather chip. Send “hello” in the same chat and verify the new reply has no chip. With a document loaded, verify a weather question never triggers a live lookup.
 - [ ] With no document, ask “What is an API?” then “Give me an example.” Check that the second answer follows the first.
 - [ ] Upload `docs/sample.txt` twice. Confirm the second upload is skipped. Ask “How many days do I have to get a refund?” and verify the seven-day rule against the page 1 source.
 - [ ] Ask “What is the capital of France?” in document mode. Check for the document-only fallback.

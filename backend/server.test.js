@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createApp } from "./server.js";
 import { chat, fallback } from "./ai.js";
+import { getWeather } from "./weather.js";
 import { makeChunks } from "./chunker.js";
 
 test("sentence chunks overlap and bound long unbroken text", () => {
@@ -17,6 +18,68 @@ function call(name, args = {}) {
   return { functionCalls: [fn], candidates: [{ content: { role: "model", parts: [{ functionCall: fn }] } }] };
 }
 const search = call("search_document", { query: "refund" });
+
+test("weather maps Open-Meteo data with one shared timeout and preserves zeros", async () => {
+  const requests = [];
+  const result = await getWeather("Indore", async (url, { signal }) => {
+    requests.push({ url, signal });
+    if (requests.length === 1) return Response.json({
+      results: [{ name: "Indore", country: "India", latitude: 22.72, longitude: 75.86 }],
+    });
+    return Response.json({
+      current: { temperature_2m: 21, apparent_temperature: 20, relative_humidity_2m: 60,
+        wind_speed_10m: 8, weather_code: 0 },
+      daily: { temperature_2m_min: [14, 15], temperature_2m_max: [25, 26], precipitation_probability_max: [0, 30] },
+    });
+  });
+  assert.equal(requests[0].url.searchParams.get("name"), "Indore");
+  assert.equal(requests[1].url.searchParams.get("latitude"), "22.72");
+  assert.equal(requests[1].url.searchParams.get("timezone"), "auto");
+  assert.ok(requests[0].signal instanceof AbortSignal);
+  assert.equal(requests[0].signal, requests[1].signal);
+  assert.deepEqual(result, { city: "Indore", country: "India", temperatureC: 21, feelsLikeC: 20,
+    humidityPercent: 60, windKmh: 8, todayMinC: 14, todayMaxC: 25, rainChancePercent: 0, description: "Clear" });
+});
+
+test("weather failures are explained to Gemini without another lookup", async () => {
+  const missing = await getWeather("unknown", async () => Response.json({}));
+  assert.match(missing.error, /City not found/);
+  assert.match((await getWeather("Indore", async () => Response.error())).error, /unavailable/);
+  const timeout = await getWeather("Indore", async () => { throw new DOMException("", "TimeoutError"); });
+  assert.match(timeout.error, /5 seconds/);
+  const result = await chat([], "weather of unknown", null, async ({ contents, config }) => {
+    if (contents.length === 1) return call("get_weather", { city: "unknown" });
+    assert.equal(config.tools, undefined);
+    assert.deepEqual(contents.at(-1).parts[0].functionResponse.response, missing);
+    return { text: missing.error };
+  }, async () => missing);
+  assert.equal(result.answer, missing.error);
+  assert.deepEqual(result.toolsUsed, ["get_weather"]);
+});
+
+test("general chat offers only weather and stops at three turns", async () => {
+  let turns = 0;
+  const result = await chat([], "weather of Indore", null, async ({ config }) => {
+    turns++;
+    if (turns === 3) assert.equal(config.tools, undefined);
+    else assert.deepEqual(config.tools[0].functionDeclarations.map(tool => tool.name), ["get_weather"]);
+    return call("get_weather", { city: "Indore" });
+  }, async () => ({ temperatureC: 20 }));
+  assert.equal(turns, 3);
+  assert.equal(result.toolsUsed.length, 2);
+});
+
+test("hello stays plain and document chat cannot use weather", async () => {
+  const noLookup = () => assert.fail("unexpected weather request");
+  const hello = await chat([], "hello", null, async () => ({ text: "Hi!" }), noLookup);
+  assert.deepEqual(hello.toolsUsed, []);
+  const doc = await chat([], "weather of Indore", {}, async ({ config }) => {
+    assert.ok(config.tools[0].functionDeclarations.every(tool => tool.name !== "get_weather"));
+    return call("get_weather", { city: "Indore" });
+  }, noLookup);
+  assert.equal(doc.answer, fallback);
+  assert.deepEqual(doc.toolsUsed, []);
+});
 
 test("low scores and direct answers cannot bypass retrieval", async () => {
   const tools = { search: async () => [{ score: 0.7499 }] };

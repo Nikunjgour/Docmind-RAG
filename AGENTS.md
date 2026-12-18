@@ -17,6 +17,7 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - backend/server.js — Express routes, uploads and startup.
 - backend/db.js — Mongoose storage and vector search.
 - backend/ai.js — Gemini embeddings and tool loop.
+- backend/weather.js — keyless Open-Meteo geocoding and forecast using fetch, WMO descriptions and a shared five-second timeout.
 - backend/chunker.js — text splitting.
 - backend/embedDemo.js — pre-existing embedding example.
 - frontend/package.json — UI dependencies and scripts.
@@ -47,6 +48,7 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - pages has page (1-based), text, revision. TXT counts as one page.
 - chunks has source, page, content, embedding, revision. Post-filter by revision. Only check the existing vector index at startup.
 - sessions has _id=sessionId, revision and messages[{role,text}] capped at ten. General revision is "general".
+- General chat only — Gemini chooses get_weather(city) for current weather or temperature. Max three model turns. Normal replies have empty toolsUsed. The Weather · Open-Meteo chip indicates an attempted lookup. No extra env vars. Never expose this tool when a PDF or TXT is loaded.
 - Skip duplicate bytes. Prepare embeddings first, transactionally delete prior chunks/pages/metadata/history and insert new data. Legacy chunks need re-upload. No OCR.
 - Gemini writes search_document query from history. Top 3, best score >= MIN_SCORE 0.75 plus PDF-only prompt, read_pages (max 10) and get_document_overview. Five model turns max. Preserve thought signatures.
 
@@ -57,5 +59,6 @@ Optional frontend/.env VITE_API_URL defaults to http://localhost:4000. LocalStor
 Done — A backend and B React UI. Root npm run dev verified with live Atlas index ready and HTTP 200 from both /health and Vite. Two-page extraction smoke check passed. Index lag and low scores may block summaries. Large uploads cost one embedding per chunk.
 Done — C error and empty states, single-file drop validation, startup retry for GET /document only, clear blank-file errors, README architecture, setup and manual checklist. Installs, JS syntax checks, five offline backend tests and Vite build passed. Mocked Chrome checks covered desktop delayed startup and uploads, phone offline recovery and draft restoration.
 Final review — 7 offline tests, build, syntax and two-tab Chrome checks against Express with in-memory services passed. Stale tabs cannot change the wrong file through the UI. Disconnects stop subsequent embedding calls. Live Gemini general chat, 768-dimensional query embedding and function calling with a synthetic passage passed. Live Atlas vector query ran on an empty document state. Retrieval against an indexed sample remains unverified.
+Weather update — 11 offline tests, syntax checks and build passed. Live Indore lookup returned current conditions via Gemini and Open-Meteo.
 In progress — none.
 Next — optional live README checklist with disposable samples. Existing document and histories are shared. Do not overwrite real data for tests.

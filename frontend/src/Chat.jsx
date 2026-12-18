@@ -4,7 +4,7 @@ import { ArrowUp, ChevronDown, Paperclip, BookOpen } from "lucide-react";
 import { Mark } from "./Sidebar";
 import Welcome from "./Welcome";
 
-const labels = { search_document: "Searched document", read_pages: "Read pages", get_document_overview: "Checked overview" };
+const labels = { get_weather: "Weather · Open-Meteo", search_document: "Searched document", read_pages: "Read pages", get_document_overview: "Checked overview" };
 
 function Response({ reply }) {
   return <article className="response">
