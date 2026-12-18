@@ -25,10 +25,10 @@ function question(value) {
   return value.trim();
 }
 
-function sessionId(value) {
-  if (typeof value !== "string" || !/^[\w-]{1,128}$/.test(value))
-    throw new RequestError("Provide a valid sessionId using letters, digits, underscores or hyphens.");
-  return value;
+function publicChat({ chatId, title, createdAt, updatedAt, document }) {
+  return { chatId, title, createdAt, updatedAt, document: document && {
+    name: document.name, pages: document.pages, revision: document.revision,
+  } };
 }
 
 async function extract(file, pdf) {
@@ -53,12 +53,6 @@ async function extract(file, pdf) {
   }
 }
 
-function publicInfo(doc) {
-  if (!doc) return null;
-  const { file, pageCount, chunksSaved, revision } = doc;
-  return { file, pageCount, chunksSaved, revision };
-}
-
 function rateLimit() {
   const counts = new Map();
   setInterval(() => counts.clear(), 60000).unref();
@@ -81,95 +75,117 @@ export function createApp(db = database, ai = gemini) {
   }), rateLimit(), express.json({ limit: "32kb" }));
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0 } });
 
-  // One shared document in one server process. Keep chat turns and replacements consistent.
-  let busy = false;
-  const exclusive = handler => async (req, res) => {
-    if (busy) throw new RequestError("Another request is running. Try again shortly.", 409);
-    busy = true;
+  app.get("/health", (req, res) => res.json({ status: "ok" }));
+  app.use("/chats", (req, res, next) => {
+    const id = req.get("X-Client-Id");
+    if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))
+      throw new RequestError("Provide a valid X-Client-Id header.");
+    req.clientId = id;
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+
+  // Serialize list changes per browser, including first use from multiple tabs.
+  const lists = new Map();
+  const manage = handler => async (req, res) => {
+    const id = req.clientId;
+    const previous = lists.get(id) ?? Promise.resolve();
+    const pending = previous.catch(() => {}).then(() => handler(req, res));
+    lists.set(id, pending);
+    try { await pending; }
+    finally { if (lists.get(id) === pending) lists.delete(id); }
+  };
+  async function list(clientId) {
+    const chats = await db.listChats(clientId);
+    if (!chats.length) chats.push(await db.createChat(clientId, chats));
+    return chats.map(publicChat);
+  }
+
+  app.get("/chats", manage(async (req, res) => res.json(await list(req.clientId))));
+  app.post("/chats", manage(async (req, res) => {
+    const chats = await db.listChats(req.clientId);
+    if (chats.length >= 2) throw new RequestError("Max 2 chats. Delete one to start a new one.", 409);
+    const chat = await db.createChat(req.clientId, chats);
+    res.status(201).json(publicChat(chat));
+  }));
+
+  // A long upload in one chat must never lock another chat.
+  const busy = new Set();
+  const scoped = handler => async (req, res) => {
+    const { chatId } = req.params;
+    const key = req.clientId + ":" + chatId;
+    if (busy.has(key)) throw new RequestError("This chat is busy. Try again shortly.", 409);
+    busy.add(key);
     try {
-      const doc = await db.current();
+      const chat = await db.findChat(req.clientId, chatId);
+      if (!chat) throw new RequestError("Chat not found. Refresh your chat list.", 404);
       const expected = req.get("X-Document-Revision");
-      if (expected !== undefined && expected !== (doc?.revision ?? "general")) {
-        return res.status(412).json({
-          error: "The document changed in another tab. Check the current file and try again.",
-          document: publicInfo(doc),
-        });
-      }
-      await handler(req, res, doc);
+      if (expected !== undefined && expected !== (chat.document?.revision ?? "general"))
+        throw new RequestError("The document changed in another tab. Check the current file and try again.", 412);
+      await handler(req, res, chat);
     } finally {
-      busy = false;
+      busy.delete(key);
     }
   };
 
-  app.get(["/", "/health"], (req, res) => res.json({ status: "ok" }));
-  app.get("/document", async (req, res) => res.json(publicInfo(await db.current())));
+  app.delete("/chats/:chatId", manage(scoped(async (req, res, chat) => {
+    await db.deleteChat(chat);
+    res.json(await list(req.clientId));
+  })));
 
-  app.post("/upload", upload.single("file"), exclusive(async (req, res, previous) => {
+  app.get("/chats/:chatId/messages", scoped(async (req, res, chat) => {
+    res.json({ chat: publicChat(chat), messages: await db.history(chat.chatId) });
+  }));
+
+  app.post("/chats/:chatId/upload", upload.single("file"), scoped(async (req, res, chat) => {
+    const previous = chat.document;
+    const { chatId } = chat;
     const file = req.file;
     if (!file?.size || !/\.(pdf|txt)$/i.test(file.originalname))
       throw new RequestError("Choose a non-empty PDF or TXT file up to 10 MB.");
     const pdf = /\.pdf$/i.test(file.originalname);
     const hash = createHash("sha256").update(file.buffer).digest("hex");
-    if (previous?.hash === hash && /\.pdf$/i.test(previous.file) === pdf)
-      return res.json({ ...publicInfo(previous), skipped: true });
+    if (previous?.hash === hash && /\.pdf$/i.test(previous.name) === pdf)
+      return res.json({ chat: publicChat(chat), skipped: true });
 
     const revision = randomUUID();
     const texts = await extract(file, pdf);
-    const pages = texts.map((text, i) => ({ page: i + 1, text, revision }));
+    const pages = texts.map((text, i) => ({ chatId, page: i + 1, text, revision }));
     const chunks = [];
     for (const { page, text } of pages) {
       for (const content of makeChunks(text)) {
         // A closed tab should not keep spending quota on the remaining chunks.
         if (res.destroyed) return;
         const embedding = await ai.getEmbedding(content);
-        chunks.push({ revision, source: file.originalname, page, content, embedding });
+        chunks.push({ chatId, revision, source: file.originalname, page, content, embedding });
       }
     }
     if (!chunks.length) throw new RequestError(pdf
       ? "No readable text found. Try a PDF with selectable text."
       : "This text file is blank. Choose a file with readable text.");
-    const info = { file: file.originalname, pageCount: pages.length, chunksSaved: chunks.length, hash, revision };
+    const document = { name: file.originalname, pages: pages.length, hash, revision };
     if (res.destroyed) return;
-    await db.replaceDocument(info, pages, chunks);
-    res.json({ ...publicInfo(info), skipped: false });
+    const updated = await db.replaceDocument(chat, document, pages, chunks);
+    res.json({ chat: publicChat(updated), skipped: false });
   }));
 
-  app.delete(["/document", "/reset"], exclusive(async (req, res) => {
-    await db.replaceDocument();
-    res.json({ mode: "general" });
+  app.delete("/chats/:chatId/document", scoped(async (req, res, chat) => {
+    const updated = chat.document ? await db.replaceDocument(chat, null) : chat;
+    res.json(publicChat(updated));
   }));
 
-  async function search(doc, query, k = 3) {
-    const vector = await ai.getEmbedding(query, "RETRIEVAL_QUERY");
-    return db.searchChunks(vector, doc.revision, k);
-  }
-
-  app.get("/search", async (req, res) => {
-    const query = question(req.query.question);
-    const k = Number(req.query.k ?? 3);
-    if (!Number.isInteger(k) || k < 1 || k > 10) throw new RequestError("Choose k from 1 to 10.");
-    const doc = await db.current();
-    res.json(doc ? await search(doc, query, k) : []);
-  });
-
-  app.post(["/chat", "/ask"], exclusive(async (req, res, doc) => {
-    const legacy = req.path === "/ask";
-    const message = question(req.body?.message ?? (legacy ? req.body?.question : undefined));
-    const id = legacy && req.body.sessionId === undefined ? null : sessionId(req.body.sessionId);
-    const revision = doc?.revision ?? "general";
-    const history = id ? await db.history(id, revision) : [];
-    const result = await ai.chat(history, message, doc && {
-      ...publicInfo(doc),
-      search: query => search(doc, query),
-      read: (from, to) => db.readPages(revision, from, to),
+  app.post("/chats/:chatId/chat", scoped(async (req, res, chat) => {
+    const message = question(req.body?.message);
+    const { chatId, document } = chat;
+    const history = await db.history(chatId, true);
+    const result = await ai.chat(history, message, document && {
+      file: document.name, pageCount: document.pages,
+      search: async query => db.searchChunks(await ai.getEmbedding(query, "RETRIEVAL_QUERY"), chatId, document.revision),
+      read: (from, to) => db.readPages(chatId, document.revision, from, to),
     });
-    if (id) await db.remember(id, revision, message, result.answer);
-    res.json(result);
-  }));
-
-  app.delete("/chat/:sessionId", exclusive(async (req, res) => {
-    await db.clearHistory(sessionId(req.params.sessionId));
-    res.json({ cleared: true });
+    const title = document || history.length ? chat.title : Array.from(message).slice(0, 30).join("");
+    const updated = await db.remember(chat, title, message, result);
+    res.json({ ...result, chat: publicChat(updated) });
   }));
 
   app.use((req, res) => res.status(404).json({ error: "Route not found." }));

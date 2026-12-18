@@ -1,12 +1,12 @@
 ﻿const API = import.meta.env.VITE_API_URL || "http://localhost:4000";
 const offline = "Cannot reach DocMind. Check that the backend is running.";
-const key = "docmind-session";
-export const sessionId = localStorage.getItem(key) || crypto.randomUUID();
-localStorage.setItem(key, sessionId);
+const key = "docmind-client";
+const clientId = localStorage.getItem(key) || crypto.randomUUID();
+localStorage.setItem(key, clientId);
 
 function apiError(status, data, fallback) {
   const error = new Error(data?.error || fallback);
-  if (status === 412) error.currentDocument = data.document;
+  error.status = status;
   return error;
 }
 
@@ -14,6 +14,7 @@ export async function request(path, method = "GET", body, { signal, revision } =
   const response = await fetch(API + path, {
     method, signal,
     headers: {
+      "X-Client-Id": clientId,
       ...(body && { "Content-Type": "application/json" }),
       ...(revision && { "X-Document-Revision": revision }),
     },
@@ -26,12 +27,12 @@ export async function request(path, method = "GET", body, { signal, revision } =
 
 // Vite can accept connections before Express finishes connecting to Atlas.
 // Only retry the read-only startup request.
-export async function loadDocument() {
+export async function loadChats() {
   for (const delay of [0, 500, 1000, 2000, 3000]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
     const signal = AbortSignal.timeout(8000);
     try {
-      return await request("/document", "GET", undefined, { signal });
+      return await request("/chats", "GET", undefined, { signal });
     } catch (err) {
       if (signal.aborted) throw new Error("DocMind took too long to connect.");
       if (!(err instanceof TypeError)) throw err;
@@ -40,17 +41,18 @@ export async function loadDocument() {
   throw new Error(offline);
 }
 
-export function upload(file, progress, revision) {
+export function upload(chatId, file, progress, revision) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", API + "/upload");
+    xhr.open("POST", API + "/chats/" + chatId + "/upload");
+    xhr.setRequestHeader("X-Client-Id", clientId);
     xhr.setRequestHeader("X-Document-Revision", revision);
     xhr.responseType = "json";
     xhr.upload.onprogress = e => {
       if (e.lengthComputable) progress(Math.floor(e.loaded / e.total * 100));
     };
     xhr.onload = () => {
-      if (xhr.status === 200 && xhr.response?.file) resolve(xhr.response);
+      if (xhr.status === 200 && xhr.response?.chat) resolve(xhr.response);
       else reject(apiError(xhr.status, xhr.response, "Could not upload this file."));
     };
     xhr.onerror = () => reject(new Error(offline));

@@ -1,5 +1,6 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
+import { ensureVectorIndex } from "./db.js";
 import { createApp } from "./server.js";
 import { chat, fallback } from "./ai.js";
 import { getWeather } from "./weather.js";
@@ -109,17 +110,48 @@ test("follow-up keeps history, rejects oversized range and finishes within five 
   assert.deepEqual(result.toolsUsed, ["search_document", "get_document_overview", "read_pages"]);
 });
 
-test("HTTP modes, memory, validation, duplicate skip, replacement and removal", async t => {
-  let doc = null, stored = [], embeddings = 0;
-  const sessions = new Map();
-  const db = {
-    current: () => doc,
-    replaceDocument(info, pages, chunks) { doc = info ?? null; stored = chunks; sessions.clear(); },
-    history: id => sessions.get(id) ?? [],
-    remember: (id, revision, message) => sessions.set(id, [{ role: "user", text: message }]),
-    clearHistory: id => sessions.delete(id),
-    searchChunks: () => stored.map(({ page, content }) => ({ page, content, score: 0.9 })),
+function memoryDB() {
+  const chats = new Map(), sessions = new Map(), files = new Map();
+  return {
+    files, sessions,
+    listChats: clientId => [...chats.values()].filter(chat => chat.clientId === clientId),
+    findChat(clientId, id) {
+      const chat = chats.get(id);
+      return chat?.clientId === clientId ? chat : null;
+    },
+    createChat(clientId) {
+      const chat = { clientId, chatId: crypto.randomUUID(), document: null, title: "New chat" };
+      chats.set(chat.chatId, chat);
+      return chat;
+    },
+    deleteChat({ chatId }) {
+      files.delete(chatId);
+      sessions.delete(chatId);
+      chats.delete(chatId);
+    },
+    replaceDocument(chat, document, pages, chunks) {
+      sessions.delete(chat.chatId);
+      if (document) files.set(chat.chatId, { pages, chunks });
+      else files.delete(chat.chatId);
+      return Object.assign(chat, { document, title: document?.name ?? "New chat" });
+    },
+    history(id, recent) {
+      const history = sessions.get(id) ?? [];
+      return recent ? history.slice(-10) : history;
+    },
+    remember(chat, title, message, { answer, ...info }) {
+      const history = this.history(chat.chatId);
+      history.push({ role: "user", text: message }, { role: "model", text: answer, ...info });
+      sessions.set(chat.chatId, history);
+      return Object.assign(chat, { title });
+    },
+    searchChunks: (vector, id) => files.get(id).chunks.map(({ page, content }) => ({ page, content, score: 0.9 })),
   };
+}
+
+test("chat lifecycle, ownership, per-chat files, messages and stale tabs", async t => {
+  const db = memoryDB();
+  let embeddings = 0;
   const ai = {
     getEmbedding() { embeddings++; return [1]; },
     chat: (history, message, tools) => chat(history, message, tools, async ({ contents, config }) =>
@@ -128,54 +160,105 @@ test("HTTP modes, memory, validation, duplicate skip, replacement and removal", 
   const server = createApp(db, ai).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
-  async function api(path, body, status = 200, revision) {
-    const options = body === null ? { method: "DELETE" } : body instanceof FormData ?
-      { method: "POST", body } : body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
-    if (revision) options.headers = { ...options.headers, "X-Document-Revision": revision };
-    const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
+  async function api(path, method = "GET", body, status = 200, client = "browser", revision) {
+    const headers = {};
+    if (client) headers["X-Client-Id"] = client;
+    if (revision) headers["X-Document-Revision"] = revision;
+    if (body && !(body instanceof FormData)) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(body);
+    }
+    const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, body, headers });
     const json = await res.json();
     assert.equal(res.status, status, JSON.stringify(json));
     return json;
   }
-  function upload(name, text, status) {
+  function upload(path, name, text, status, revision) {
     const form = new FormData();
     form.append("file", new Blob([text]), name);
-    return api("/upload", form, status);
+    return api(path + "/upload", "POST", form, status, "browser", revision);
   }
   assert.equal((await api("/health")).status, "ok");
-  assert.equal(await api("/document"), null);
-  await api("/chat", { message: "hello" }, 400);
-  const send = message => api("/chat", { sessionId: "s", message });
-  assert.equal((await send("hello")).mode, "general");
-  assert.equal((await send("more")).answer, "hello");
-  await api("/chat/s", null);
-  assert.equal((await send("new")).answer, "new");
-  await upload("bad.exe", "bad", 400);
-  await upload("bad.pdf", "bad", 400);
-  await upload("large.txt", new Uint8Array(10485761), 413);
-  const first = await upload("one.txt", "refund");
-  assert.ok(first.revision);
-  await api("/chat", { sessionId: "s", message: "stale" }, 412, "general");
-  const blank = await upload("blank.txt", "  \n ", 400);
-  assert.match(blank.error, /blank/);
-  assert.equal((await api("/document")).file, "one.txt");
-  assert.equal((await upload("again.txt", "refund")).skipped, true);
+  await api("/document", "GET", undefined, 404);
+  await api("/chats", "GET", undefined, 400, null);
+  const [start, concurrent] = await Promise.all([api("/chats"), api("/chats")]);
+  assert.deepEqual(start, concurrent);
+  assert.equal(start.length, 1);
+  assert.equal(start[0].title, "New chat");
+  const a = "/chats/" + start[0].chatId;
+  const second = await api("/chats", "POST", undefined, 201);
+  const b = "/chats/" + second.chatId;
+  await api("/chats", "POST", undefined, 409);
+  const other = await api("/chats", "GET", undefined, 200, "other");
+  assert.equal(other.length, 1);
+  assert.notEqual(other[0].chatId, start[0].chatId);
+  for (const [path, method] of [["/messages","GET"],["/chat","POST"],["/upload","POST"],["/document","DELETE"],["","DELETE"]])
+    await api(a + path, method, undefined, 404, "other");
+
+  const send = (path, message) => api(path + "/chat", "POST", { message });
+  const long = "A very long opening statement for testing a chat";
+  assert.equal((await send(b, long)).chat.title, long.slice(0,30));
+  assert.equal((await send(b, "more")).answer, long);
+  await api(b + "/chat", "POST", { message: "" }, 400);
+  await upload(a, "bad.exe", "bad", 400);
+  await upload(a, "bad.pdf", "bad", 400);
+  await upload(a, "large.txt", new Uint8Array(10485761), 413);
+  const first = await upload(a, "one.txt", "refund");
+  assert.equal(first.chat.title, "one.txt");
+  assert.equal(first.chat.document.hash, undefined);
+  await upload(a, "blank.txt", "  \n ", 400);
+  assert.equal((await upload(a, "again.txt", "refund")).skipped, true);
   assert.equal(embeddings, 1);
-  assert.equal((await send("refund")).mode, "document");
-  const second = await upload("two.txt", "second");
-  assert.notEqual(second.revision, first.revision);
-  const stale = await api("/document", null, 412, first.revision);
-  assert.equal(stale.document.revision, second.revision);
-  const form = new FormData();
-  form.append("file", new Blob(["third"]), "three.txt");
-  const before = embeddings;
-  await api("/upload", form, 412, first.revision);
-  assert.equal(embeddings, before);
-  assert.equal((await api("/document")).file, "two.txt");
-  assert.equal((await api("/search?question=test"))[0].content, "second");
-  assert.equal((await api("/ask", { question: "refund" })).sources[0].page, 1);
-  await api("/document", null, 200, second.revision);
-  assert.equal((await send("done")).mode, "general");
+  assert.equal((await send(a, "refund")).mode, "document");
+  const saved = await api(a + "/messages");
+  assert.equal(saved.messages[1].sources[0].content, "refund");
+  assert.equal(db.files.get(start[0].chatId).pages[0].chatId, start[0].chatId);
+  assert.equal(db.files.get(start[0].chatId).chunks[0].chatId, start[0].chatId);
+  await upload(a, "two.txt", "new content");
+  await api(a + "/document", "DELETE", undefined, 412, "browser", first.chat.document.revision);
+  assert.deepEqual((await api(a + "/messages")).messages, []);
+  assert.equal((await api(b + "/messages")).messages.length, 4);
+  assert.equal((await send(b, "hello")).mode, "general");
+  await api(a + "/document", "DELETE");
+  assert.equal((await send(a, "hello")).mode, "general");
+  await upload(a, "three.txt", "again");
+  await send(a, "refund");
+  assert.equal((await api(a, "DELETE"))[0].chatId, second.chatId);
+  assert.equal(db.files.has(start[0].chatId), false);
+  assert.equal(db.sessions.has(start[0].chatId), false);
+  assert.equal((await api(b + "/messages")).messages.length, 6);
+  const fresh = await api(b, "DELETE");
+  assert.equal(fresh.length, 1);
+  assert.notEqual(fresh[0].chatId, second.chatId);
+  assert.equal(fresh[0].title, "New chat");
+});
+
+test("startup rebuilds only an outdated named vector index and waits for readiness", async () => {
+  let index = { latestDefinition: { fields: [] }, queryable: true };
+  let drops = 0, creates = 0, polls = 0;
+  const collection = {
+    listSearchIndexes(name) {
+      assert.equal(name, "chunks_vector_index");
+      return { toArray: async () => index ? [index] : [] };
+    },
+    async dropSearchIndex(name) {
+      assert.equal(name, "chunks_vector_index");
+      drops++;
+      index = null;
+    },
+    async createSearchIndex({ name, definition }) {
+      assert.equal(name, "chunks_vector_index");
+      creates++;
+      assert.deepEqual(definition.fields, [
+        { type: "vector", path: "embedding", numDimensions: 768, similarity: "cosine" },
+        { type: "filter", path: "chatId" },
+      ]);
+      index = { latestDefinition: definition, queryable: false };
+    },
+  };
+  await ensureVectorIndex(collection, async () => { polls++; index.queryable = true; });
+  await ensureVectorIndex(collection);
+  assert.deepEqual([drops, creates, polls], [1,1,1]);
 });
 
 test("local browser origins work and unrelated websites cannot modify the document", async t => {
@@ -183,11 +266,11 @@ test("local browser origins work and unrelated websites cannot modify the docume
   const server = createApp({ current: () => null, replaceDocument: () => writes++ }).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
-  const url = `http://127.0.0.1:${server.address().port}/document`;
+  const url = `http://127.0.0.1:${server.address().port}/health`;
   const origin = "http://localhost:5173";
   const res = await fetch(url, { headers: { origin } });
   assert.equal(res.headers.get("access-control-allow-origin"), origin);
-  const denied = await fetch(url, { method: "DELETE", headers: { origin: "https://example.org" } });
+  const denied = await fetch(url.replace("/health", "/chats/test"), { method: "DELETE", headers: { origin: "https://example.org" } });
   assert.equal(denied.status, 403);
   assert.equal(writes, 0);
 });
@@ -208,7 +291,7 @@ test("disconnect during embedding stops further calls and preserves the active d
   const { promise: started, resolve: signalStart } = Promise.withResolvers();
   const { promise: release, resolve: resume } = Promise.withResolvers();
   let calls = 0, writes = 0;
-  const db = { current: () => null, replaceDocument: () => writes++ };
+  const db = { findChat: () => ({ chatId: "test", document: null }), replaceDocument: () => writes++ };
   const ai = { async getEmbedding() { calls++; signalStart(); await release; return [1]; } };
   const app = createApp(db, ai);
   const { promise: closed, resolve: signalClose } = Promise.withResolvers();
@@ -219,8 +302,8 @@ test("disconnect during embedding stops further calls and preserves the active d
   const form = new FormData();
   form.append("file", new Blob(["word ".repeat(300)]), "large.txt");
   const controller = new AbortController();
-  const pending = fetch(`http://127.0.0.1:${server.address().port}/upload`,
-    { method: "POST", body: form, signal: controller.signal });
+  const pending = fetch(`http://127.0.0.1:${server.address().port}/chats/test/upload`,
+    { method: "POST", headers: { "X-Client-Id": "client" }, body: form, signal: controller.signal });
   await started;
   controller.abort();
   await assert.rejects(pending, { name: "AbortError" });

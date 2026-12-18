@@ -1,5 +1,5 @@
 ﻿import { useState } from "react";
-import { Plus, UploadCloud, FileText, X, CircleHelp, ChevronDown, Trash2 } from "lucide-react";
+import { Plus, UploadCloud, FileText, MessageSquare, X, CircleHelp, ChevronDown, Trash2 } from "lucide-react";
 
 export function Mark() {
   return <svg className="mark" viewBox="0 0 36 36" aria-hidden="true">
@@ -11,16 +11,36 @@ export function Mark() {
   </svg>;
 }
 
-export default function Sidebar({ doc, busy, reset, browse, choose, close }) {
+export default function Sidebar({ chats, activeId, newChat, switchChat, askDelete,
+  doc, busy, removeDocument, browse, choose, close }) {
   const [over, setOver] = useState(false);
+  const full = chats.length >= 2;
+  const limit = "Max 2 chats. Delete one to start a new one.";
   return <aside>
     <div className="brand"><Mark/>DocMind<button className="icon mobile" aria-label="Close menu" onClick={close}><X/></button></div>
-    <button className="primary new" disabled={!!busy} onClick={() => reset(false)}><Plus/>New chat</button>
+    <div className="new-wrap" title={full ? limit : undefined} tabIndex={full ? 0 : undefined}>
+      <button className="primary new" disabled={!!busy || full} onClick={newChat}
+        title={full ? limit : undefined}><Plus/>New chat</button>
+      {full && <span role="tooltip">{limit}</span>}
+    </div>
+    <h2>Chats</h2>
+    <nav aria-label="Chats" className="chat-list">
+      {chats.map(chat => <div key={chat.chatId} className={"chat-row" + (activeId === chat.chatId ? " active" : "")}>
+        <button className="chat-select" disabled={!!busy} onClick={() => switchChat(chat.chatId)}
+          aria-current={activeId === chat.chatId ? "page" : undefined}
+          aria-label={"Open chat " + chat.title} title={chat.title}>
+          {chat.document ? <FileText size={16} aria-label="Document attached"/> : <MessageSquare size={16}/>}
+          <span>{chat.title}</span>
+        </button>
+        <button className="icon chat-delete" disabled={!!busy} onClick={() => askDelete(chat)}
+          title="Delete chat" aria-label={"Delete chat " + chat.title}><Trash2 size={16}/></button>
+      </div>)}
+    </nav>
     <h2>Document</h2>
     {doc && <div className="file">
-      <FileText/><div><strong title={doc.file}>{doc.file}</strong>
-        <small>{doc.pageCount} {doc.pageCount === 1 ? "page" : "pages"}</small></div>
-      <button className="icon" aria-label="Remove document" title="Remove document" disabled={!!busy} onClick={() => reset(true)}><Trash2 size={17}/></button>
+      <FileText/><div><strong title={doc.name}>{doc.name}</strong>
+        <small>{doc.pages} {doc.pages === 1 ? "page" : "pages"}</small></div>
+      <button className="icon" aria-label="Remove document" title="Remove document" disabled={!!busy} onClick={removeDocument}><Trash2 size={17}/></button>
     </div>}
     <button className={"drop" + (over ? " over" : "")} disabled={!!busy} onClick={browse}
       onDragOver={e => { e.preventDefault(); setOver(true); }}
@@ -34,7 +54,7 @@ export default function Sidebar({ doc, busy, reset, browse, choose, close }) {
     <details className="help">
       <summary><CircleHelp size={18}/>How it works<ChevronDown size={16}/></summary>
       <p>Ask anything in general chat. Upload a file to get answers from its text. Remove it to return to general chat.</p>
-      <p>New chat clears your conversation and keeps your file. Changing files clears chat history.</p>
+      <p>Keep up to two chats. Adding, replacing or removing a file clears only that chat’s messages.</p>
     </details>
   </aside>;
 }

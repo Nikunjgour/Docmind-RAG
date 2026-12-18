@@ -36,7 +36,20 @@ aside { width:270px; max-width:86vw; height:100%; padding:22px 20px; display:fle
 aside>* { flex:none }
 .brand { padding-left:4px; letter-spacing:-.9px; font-weight:730; font-size:22px }
 .mark { width:34px; color:var(--brand) }
-.new { margin:30px 0 34px; height:44px; font-weight:620 }
+.new-wrap { margin:24px 0; position:relative }
+.new { width:100%; height:44px; font-weight:620 }
+.new-wrap [role=tooltip] { position:absolute; top:calc(100% + 5px); z-index:2; background:var(--ink); color:var(--bg); font-size:12px; border-radius:9px; padding:8px 12px; pointer-events:none; visibility:hidden }
+.new-wrap:is(:hover,:focus-visible) [role=tooltip] { visibility:visible }
+.chat-list { display:grid; gap:4px; margin-bottom:24px; grid-template-columns:minmax(0,1fr) }
+.chat-row { display:flex; align-items:center; border-radius:11px; padding-right:3px }
+.chat-row:hover { background:var(--weak) }
+.chat-row.active { background:var(--tint); color:var(--accent) }
+.chat-select { flex:1; min-width:0; height:42px; padding:0 10px; font-size:13px; justify-content:flex-start }
+.chat-select span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.chat-delete:hover:enabled { color:var(--accent); background:var(--bg) }
+@media (min-width:961px) and (hover:hover) and (pointer:fine) {
+  .chat-row:not(:hover):not(:focus-within) .chat-delete { opacity:0; pointer-events:none }
+}
 aside h2 { margin:0 0 12px 3px; font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:1.2px; color:var(--muted) }
 .drop { flex-direction:column; gap:3px; padding:23px 5px; font-size:13px; font-weight:400; color:var(--muted); border:1.5px dashed color-mix(in srgb,var(--muted) 40%,transparent); background:var(--bg); border-radius:14px }
 .drop>* { pointer-events:none }

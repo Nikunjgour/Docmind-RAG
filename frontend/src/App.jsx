@@ -1,16 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import { Menu, Moon, Sun, X, FileText } from "lucide-react";
-import { loadDocument, request, sessionId, upload } from "./api";
+import { loadChats, request, upload } from "./api";
 import Sidebar from "./Sidebar";
 import { Conversation, Composer } from "./Chat";
 import "@fontsource-variable/inter/index.css";
 import "./App.css";
 
+const activeKey = "docmind-active-chat";
 const system = window.matchMedia("(prefers-color-scheme: dark)");
 
 export default function App() {
   const [dark, setDark] = useState(() => (localStorage.getItem("docmind-theme") || (system.matches ? "dark" : "light")) === "dark");
-  const [doc, setDoc] = useState();
+  const [chats, setChats] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const active = chats.find(chat => chat.chatId === activeId);
+  const doc = active?.document;
+  const drafts = useRef(new Map());
   const revision = doc?.revision ?? "general";
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
@@ -18,6 +23,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [progress, setProgress] = useState(0);
+  const [deleting, setDeleting] = useState(null);
+  const deleteDialog = useRef(null);
   const [pending, setPending] = useState(null);
   const drawer = useRef(null);
   const confirm = useRef(null);
@@ -45,9 +52,13 @@ export default function App() {
     try {
       await task();
     } catch (err) {
-      if (err.currentDocument !== undefined) {
-        setDoc(err.currentDocument);
-        setMessages([]);
+      if ([404, 409, 412].includes(err.status)) {
+        try {
+          await openChat(await loadChats(), activeId);
+        } catch {
+          setError("Could not refresh your chats. Reload the page to try again.");
+          return;
+        }
       }
       setError(err.message);
     } finally {
@@ -55,23 +66,74 @@ export default function App() {
     }
   }
 
+  function updateChat(updated) {
+    setChats(list => list.map(item => item.chatId === updated.chatId ? updated : item));
+  }
+
+  async function openChat(list, id) {
+    const selected = list.find(item => item.chatId === id) ?? list[0];
+    const { chat, messages: history } = await request("/chats/" + selected.chatId + "/messages");
+    if (activeId && activeId !== chat.chatId) drafts.current.set(activeId, draft);
+    setChats(list.map(item => item.chatId === chat.chatId ? chat : item));
+    setActiveId(chat.chatId);
+    localStorage.setItem(activeKey, chat.chatId);
+    setMessages(history.map(({ role, text, ...info }) =>
+      role === "user" ? { message: text } : { ...info, answer: text }));
+    if (chat.chatId !== activeId) setDraft(drafts.current.get(chat.chatId) ?? "");
+  }
+
   function load() {
-    run("loading", async () => setDoc(await loadDocument()));
+    run("loading", async () => openChat(await loadChats(), localStorage.getItem(activeKey)));
+  }
+
+  function switchChat(id) {
+    drawer.current.close();
+    run("switch", () => openChat(chats, id));
+  }
+
+  function newChat() {
+    drawer.current.close();
+    run("new", async () => {
+      const created = await request("/chats", "POST");
+      await openChat([...chats, created], created.chatId);
+    });
+  }
+
+  function askDelete(chat) {
+    drawer.current.close();
+    setDeleting(chat);
+    deleteDialog.current.showModal();
+  }
+
+  function deleteChat() {
+    deleteDialog.current.close();
+    run("delete", async () => {
+      const list = await request("/chats/" + deleting.chatId, "DELETE", undefined,
+        { revision: deleting.document?.revision ?? "general" });
+      if (deleting.chatId === activeId) {
+        setActiveId(null);
+        setMessages([]);
+        setDraft("");
+      }
+      await openChat(list, activeId);
+      drafts.current.delete(deleting.chatId);
+      setNotice("Chat deleted");
+    });
   }
 
   function clear() {
     setMessages([]);
     setDraft("");
+    drafts.current.delete(activeId);
     requestAnimationFrame(() => input.current?.focus());
   }
 
-  function reset(remove) {
+  function removeDocument() {
     drawer.current.close();
-    run("reset", async () => {
-      await request(remove ? "/document" : "/chat/" + sessionId, "DELETE", undefined, { revision });
-      if (remove) setDoc(null);
+    run("remove", async () => {
+      updateChat(await request("/chats/" + activeId + "/document", "DELETE", undefined, { revision }));
       clear();
-      setNotice(remove ? "Document removed" : "New chat started");
+      setNotice("Document removed");
     });
   }
 
@@ -92,8 +154,8 @@ export default function App() {
   function submitFile(file) {
     setProgress(0);
     run("upload", async () => {
-      const info = await upload(file, setProgress, revision);
-      setDoc(info);
+      const info = await upload(activeId, file, setProgress, revision);
+      updateChat(info.chat);
       if (!info.skipped) clear();
       setNotice(info.skipped ? "This file is already loaded." : "Document ready to chat");
     });
@@ -106,7 +168,8 @@ export default function App() {
     setMessages([...messages, { message }]);
     run("chat", async () => {
       try {
-        const reply = await request("/chat", "POST", { sessionId, message }, { revision });
+        const { chat, ...reply } = await request("/chats/" + activeId + "/chat", "POST", { message }, { revision });
+        updateChat(chat);
         setMessages([...messages, { message }, reply]);
       } catch (err) {
         setMessages(messages);
@@ -120,7 +183,8 @@ export default function App() {
 
   const browse = () => picker.current.click();
   const locked = busy || (doc === undefined ? "offline" : "");
-  const sidebar = <Sidebar {...{ doc, busy: locked, reset, choose, browse }} close={() => drawer.current.close()} />;
+  const sidebar = <Sidebar {...{ chats, activeId, newChat, switchChat, askDelete, doc, busy: locked,
+    removeDocument, choose, browse }} close={() => drawer.current.close()} />;
   const themeLabel = dark ? "Switch to light mode" : "Switch to dark mode";
   return <div className="app" data-theme={dark ? "dark" : "light"}>
     <input ref={picker} type="file" hidden accept=".pdf,.txt" onChange={e => {
@@ -131,17 +195,23 @@ export default function App() {
     <dialog className="drawer" aria-label="Chat menu" ref={drawer} onClick={e => {
       if (e.target === drawer.current) drawer.current.close();
     }}>{sidebar}</dialog>
+    <dialog className="confirm" ref={deleteDialog} aria-labelledby="delete-title" onClose={() => setDeleting(null)}>
+      <h2 id="delete-title">Delete chat?</h2>
+      <p>Delete “{deleting?.title}” and all its messages and files? This can’t be undone.</p>
+      <div><button onClick={() => deleteDialog.current.close()}>Cancel</button>
+        <button className="primary" onClick={deleteChat}>Delete</button></div>
+    </dialog>
     <dialog className="confirm" ref={confirm} onClose={() => setPending(null)} aria-labelledby="replace">
       <h2 id="replace">Replace document?</h2>
-      <p>Replace {doc?.file} with {pending?.name}? Changing files clears the conversation.</p>
+      <p>Replace {doc?.name} with {pending?.name}? Changing files clears messages in this chat only.</p>
       <div><button onClick={() => confirm.current.close()}>Cancel</button>
       <button className="primary" onClick={() => { confirm.current.close(); submitFile(pending); }}>Replace</button></div>
     </dialog>
     <main>
       <header>
         <button className="icon mobile" aria-label="Open menu" onClick={() => drawer.current.showModal()}><Menu /></button>
-        <span className="badge" title={doc?.file}>{doc ? <FileText size={15}/> : doc === null && <i/>}
-          <span>{busy === "loading" ? "Connecting…" : doc === undefined ? "Disconnected" : doc ? "Chatting with: " + doc.file : "General chat"}</span>
+        <span className="badge" title={doc?.name}>{doc ? <FileText size={15}/> : doc === null && <i/>}
+          <span>{busy === "loading" ? "Connecting…" : doc === undefined ? "Disconnected" : doc ? "Chatting with: " + doc.name : "General chat"}</span>
         </span>
         <button className="icon theme" title={themeLabel} aria-label={themeLabel} onClick={() => {
           localStorage.setItem("docmind-theme", dark ? "light" : "dark");
