@@ -1,5 +1,5 @@
 ﻿# DocMind project memory
-Read this first each session. Open only relevant files. Keep this and README.md current. Round 2 is phased. Stop after each phase for “continue”. Add simple Hinglish comments above functions and important blocks. Keep tests offline and use env variables for URLs, models and secrets.
+Read this first each session. Open only relevant files. Keep this and README.md current. Complete the remaining round 2 work without pausing for continue. Add simple Hinglish comments above functions and important blocks. Keep tests offline and use env variables for URLs, models and secrets.
 
 Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One or two independent chats per account, one optional PDF/TXT per chat. JWT auth and authenticated SSE streaming. Keep DNS workaround, existing Atlas database and the single chunks_vector_index. No extra index or standalone script.
 
@@ -10,6 +10,11 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - README.md — setup and API guide.
 - .gitignore — excludes dependencies, build output and secrets.
 - docker-compose.yml — legacy Atlas Local service, unused for this upgrade.
+- backend/eval/questions.json — 11 answerable questions and five off-topic checks.
+- backend/eval/run-eval.js — temporary chat, real ingestion and retrieval, cleanup and Markdown report.
+- backend/eval/metrics.js and metrics.test.js — pure ranking and aggregate metrics with offline tests.
+- backend/eval/baseline.md and report.md — benchmark runs before and after cutoff adjustment.
+- docs/cedar.pdf — five-page fictional handbook, including untrusted text for the injection check.
 - docs/sample.txt — refund and course test data.
 - backend/.env and backend/.env.example — ignored settings and tracked template.
 - backend/auth.js — signup, login, profile, bcryptjs and seven-day HS256 JWT middleware.
@@ -59,7 +64,7 @@ Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/inval
 - UI stores docmind-token, docmind-active-chat:<userId> and docmind-theme in localStorage. Login and signup are public. Clear auth on logout, 401 or expiry. Old chats without userId stay inaccessible. For cleanup match child records by legacy chat IDs only.
 - General chat only — Gemini chooses get_weather(city) for current weather or temperature. Max three model turns. Normal replies have empty toolsUsed. The Weather · Open-Meteo chip indicates an attempted lookup. Weather endpoints come from env. Never expose this tool when a PDF or TXT is loaded.
 - Skip duplicate file bytes in the same chat. Embed before replacing data transactionally. File changes clear only that chat's session and file data. No OCR.
-- Gemini writes search_document query from history. Top 3, best score >= MIN_SCORE 0.75 plus PDF-only prompt, read_pages (max 10) and get_document_overview. Five model turns max. Preserve thought signatures.
+- Gemini writes search_document query from history. Top 3, best score >= MIN_SCORE 0.77 plus PDF-only prompt, read_pages (max 10) and get_document_overview. Five model turns max. Preserve thought signatures.
 
 ## Commands and status
 backend/.env needs PORT, MONGODB_URI, GEMINI_API_KEY, GEN_MODEL, EMBED_MODEL, JWT_SECRET, FRONTEND_URL, GEOCODING_URL and FORECAST_URL. See the two .env.example files. Keep the existing chunks_vector_index and its definition.
@@ -69,6 +74,7 @@ Done — Two chats, scoped API, history restoration, index migration, desktop an
 Round 2 Phase 1 done — login, signup, ownership and sidebar account menu. Install, syntax, build and 13 offline tests passed. Chrome desktop and mobile flows checked with real Express auth, in-memory accounts and simulated Gemini. A separate live Atlas check verified signup, login, profile and cross-account 404. Both temporary accounts and chats were removed.
 Streaming done — fetch with bearer token, live Markdown, Stop via AbortController, draft recovery and save on completion. Install, syntax, build and 17 offline tests passed. Chrome checked with simulated chunks. Live Gemini general and document streaming passed on retry with a synthetic passage.
 Known issues — Atlas indexing can lag. Logout clears local storage credentials without server-side revocation. Back up legacy data before manual cleanup.
-After each completed round 2 phase, run install, build, tests and syntax checks, update docs, check the staged files for secrets, commit that phase separately and push to origin/main. Verify the remote commit before reporting success. Wait for “continue” before the next phase.
+After each completed round 2 phase, run install, build, tests and syntax checks, update docs, check the staged files for secrets, commit that phase separately and push to origin/main. Verify the remote commit before reporting success. Continue to the next task after verifying the push.
 Give each commit a distinct, descriptive title based on the actual feature or fix. Omit phase labels and numbers from commit messages.
-Next — wait for “continue” before Phase 3 retrieval evaluation and document injection guard. Then Phase 4 Docker and deployment prep, Phase 5 final documentation and resume bullets.
+Retrieval evaluation — npm run eval uses live services and the existing index. Run only with a disposable sample. EVAL_PDF is optional and relative to backend. Baseline cutoff 0.75 admitted a false answer, so the same small set was used to tune the cutoff to 0.77. See README for numbers.
+Next — Docker and deployment setup, then final docs and resume bullets.

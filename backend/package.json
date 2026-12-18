@@ -1,11 +1,12 @@
-{
+﻿{
   "name": "rag-backend",
   "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "node --watch server.js",
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "eval": "node eval/run-eval.js"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",

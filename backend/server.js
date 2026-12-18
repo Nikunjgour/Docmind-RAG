@@ -73,6 +73,40 @@ function rateLimit(limit) {
   };
 }
 
+// Upload aur evaluation dono mein same PDF parser, chunking aur embeddings use karo.
+export async function indexFile(file, chat, db = database, ai = gemini, cancelled = () => false) {
+  if (file?.size > 10 * 1024 * 1024) throw new RequestError("File exceeds 10 MB.", 413);
+  const previous = chat.document;
+  const { chatId } = chat;
+  if (!file?.size || !/\.(pdf|txt)$/i.test(file.originalname))
+    throw new RequestError("Choose a non-empty PDF or TXT file up to 10 MB.");
+  const pdf = /\.pdf$/i.test(file.originalname);
+  const hash = createHash("sha256").update(file.buffer).digest("hex");
+  if (previous?.hash === hash && /\.pdf$/i.test(previous.name) === pdf)
+    return { chat: publicChat(chat), skipped: true };
+
+  // Naye pages ke vectors pehle banao, phir file badlo.
+  const revision = randomUUID();
+  const texts = await extract(file, pdf);
+  const pages = texts.map((text, i) => ({ chatId, page: i + 1, text, revision }));
+  const chunks = [];
+  for (const { page, text } of pages) {
+    for (const content of makeChunks(text)) {
+      // Tab band ho gaya toh baaki chunks ke liye quota mat kharch karo.
+      if (cancelled()) return;
+      const embedding = await ai.getEmbedding(content);
+      chunks.push({ chatId, revision, source: file.originalname, page, content, embedding });
+    }
+  }
+  if (!chunks.length) throw new RequestError(pdf
+    ? "No readable text found. Try a PDF with selectable text."
+    : "This text file is blank. Choose a file with readable text.");
+  const document = { name: file.originalname, pages: pages.length, hash, revision };
+  if (cancelled()) return;
+  const updated = await db.replaceDocument(chat, document, pages, chunks);
+  return { chat: publicChat(updated), skipped: false };
+}
+
 // DB, AI aur JWT secret se Express app taiyaar karo.
 export function createApp(db = database, ai = gemini, secret = process.env.JWT_SECRET) {
   const app = express();
@@ -159,36 +193,8 @@ export function createApp(db = database, ai = gemini, secret = process.env.JWT_S
 
   // File validate karo aur wahi content dobara aaye toh skip karo.
   app.post("/chats/:chatId/upload", upload.single("file"), scoped(async (req, res, chat) => {
-    const previous = chat.document;
-    const { chatId } = chat;
-    const file = req.file;
-    if (!file?.size || !/\.(pdf|txt)$/i.test(file.originalname))
-      throw new RequestError("Choose a non-empty PDF or TXT file up to 10 MB.");
-    const pdf = /\.pdf$/i.test(file.originalname);
-    const hash = createHash("sha256").update(file.buffer).digest("hex");
-    if (previous?.hash === hash && /\.pdf$/i.test(previous.name) === pdf)
-      return res.json({ chat: publicChat(chat), skipped: true });
-
-    // Naye pages ke vectors pehle banao, phir file badlo.
-    const revision = randomUUID();
-    const texts = await extract(file, pdf);
-    const pages = texts.map((text, i) => ({ chatId, page: i + 1, text, revision }));
-    const chunks = [];
-    for (const { page, text } of pages) {
-      for (const content of makeChunks(text)) {
-        // Tab band ho gaya toh baaki chunks ke liye quota mat kharch karo.
-        if (res.destroyed) return;
-        const embedding = await ai.getEmbedding(content);
-        chunks.push({ chatId, revision, source: file.originalname, page, content, embedding });
-      }
-    }
-    if (!chunks.length) throw new RequestError(pdf
-      ? "No readable text found. Try a PDF with selectable text."
-      : "This text file is blank. Choose a file with readable text.");
-    const document = { name: file.originalname, pages: pages.length, hash, revision };
-    if (res.destroyed) return;
-    const updated = await db.replaceDocument(chat, document, pages, chunks);
-    res.json({ chat: publicChat(updated), skipped: false });
+    const result = await indexFile(req.file, chat, db, ai, () => res.destroyed);
+    if (result) res.json(result);
   }));
 
   // File hata kar isi chat ko general mode mein laao.

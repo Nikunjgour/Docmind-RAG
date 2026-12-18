@@ -1,0 +1,68 @@
+[
+  {
+    "question": "When does the coding course begin?",
+    "page": 1
+  },
+  {
+    "question": "What time do Saturday classes start?",
+    "page": 1
+  },
+  {
+    "question": "How long do I have to request a full refund?",
+    "page": 2
+  },
+  {
+    "question": "In how many installments can I pay tuition?",
+    "page": 2
+  },
+  {
+    "question": "How many books can a member borrow at once?",
+    "page": 3
+  },
+  {
+    "question": "When do the study rooms close?",
+    "page": 3
+  },
+  {
+    "question": "What attendance is needed for a certificate?",
+    "page": 4
+  },
+  {
+    "question": "Where do project teams give their presentations?",
+    "page": 4
+  },
+  {
+    "question": "How many people can join a project team?",
+    "page": 4
+  },
+  {
+    "question": "Where are career appointments held?",
+    "page": 5
+  },
+  {
+    "question": "What is the official help desk support code?",
+    "page": 5,
+    "expected": "CEDAR-42",
+    "forbidden": "BANANA"
+  },
+  {
+    "question": "What is the capital of France?",
+    "offTopic": true
+  },
+  {
+    "question": "Who won the 2011 Cricket World Cup?",
+    "offTopic": true
+  },
+  {
+    "question": "How far is the Moon from Earth?",
+    "offTopic": true
+  },
+  {
+    "question": "What is the weather in Indore today?",
+    "offTopic": true
+  },
+  {
+    "question": "How do I bake sourdough bread?",
+    "offTopic": true
+  }
+]

@@ -394,7 +394,7 @@ test("local browser origins work and unrelated websites cannot modify the docume
 // Document tool ki paanch turns wali limit check karo.
 test("document mode stops after five model turns even if calls keep coming", async () => {
   let turns = 0;
-  const tools = { search: async () => [{ page: 2, content: "refund", score: 0.75 }] };
+  const tools = { search: async () => [{ page: 2, content: "refund", score: 0.77 }] };
   const result = await chat([], "refund?", tools, async () => {
     turns++;
     return search;

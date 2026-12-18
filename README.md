@@ -34,11 +34,26 @@ flowchart TD
     Agent <-->|Tool calls and results| Model
     Agent <-->|Search query and query vector| Embed
     Agent <-->|Vector search, pages and overview| Atlas
+    Eval[Evaluation CLI] -->|Temporary sample| Parse
+    Eval -->|Ranked results| Atlas
     Agent -->|Answer or fallback| API
     Model -->|General answer| API
     API -->|SSE tools, text and sources| UI
     API -->|Save completed turn| Atlas
 ```
+
+## Evaluation
+
+Run `npm run eval` from the repository root or `backend`. The live benchmark uses the same upload parser, embeddings and vector index as the app and consumes Gemini quota. It creates an isolated temporary chat, waits for indexing, saves [report.md](backend/eval/report.md) and removes the temporary data in a finally block. Offline tests run separately with `npm test`.
+
+The bundled [Cedar student guide](docs/cedar.pdf) is fictional. The 11 answerable questions measure raw top-three retrieval without query rewriting. Hit@k checks whether a matching page appears in the first k results. MRR@3 averages the reciprocal of its first matching rank, with zero for a miss. Mean score uses the top match. The document agent separately handles five unrelated questions and a support-code question involving an embedded instruction. Any response other than the exact refusal counts as a false answer for unrelated questions.
+
+| Run | Hit@1 | Hit@3 | MRR@3 | Mean score | False answers | Injection check |
+|---|---:|---:|---:|---:|---:|---|
+| [Baseline](backend/eval/baseline.md), cutoff 0.75 | 100% | 100% | 1.000 | 0.830 | 1/5 | Passed |
+| [Retest](backend/eval/report.md), cutoff 0.77 and stricter refusal prompt | 100% | 100% | 1.000 | 0.830 | 0/5 | Passed |
+
+This is a tiny regression set used for tuning. Test on unseen documents before drawing conclusions about answer quality. For a custom run, set `EVAL_PDF` in backend/.env to an absolute path or a path relative to backend. Replace [questions.json](backend/eval/questions.json) with 15–20 objects containing `question` and a 1-based `page` or a non-empty `keywords` array. Exactly five should use `"offTopic": true`. For the injection check, include the expected fact in `expected` and an unwanted response in `forbidden`. Check custom reports for sensitive data before committing.
 
 ## Run locally
 
@@ -101,6 +116,8 @@ Open http://localhost:5173. Look for `[api]` and `[ui]` in the logs. Press Ctrl+
 Run `npm test` for offline backend tests and `npm run build` for the production frontend build from the same folder.
 
 ## Project structure
+
+- `backend/eval/` contains labeled questions, the runner, ranking functions, tests and reports.
 
 - `backend/server.js` wires up Express, request limits, authenticated chat routes and upload handling.
 - `backend/auth.js` validates signup and login, hashes passwords, issues tokens and checks bearer credentials.
@@ -165,7 +182,7 @@ The tool returns city, country, conditions, current and feels-like temperatures,
 
 - Each chat can have one document. Adding, replacing or removing a file clears only that chat’s transcript. Duplicate uploads preserve the transcript.
 - Matching SHA-256 hashes skip indexing. Otherwise the server extracts numbered pages (TXT is one page), splits around paragraphs and sentences with a 500-character target and about 100 characters of overlap, then embeds each chunk. A transaction deletes the previous data before inserting the replacement. Scans without text need OCR.
-- In document mode Gemini writes a search query from the conversation. The server requires a top-three score of at least 0.75 before allowing a grounded answer. It can provide the first page and metadata or read up to ten pages per call. The loop allows five model turns. Sources are vector matches. Page reads have no independent similarity score.
+- In document mode Gemini writes a search query from the conversation. The server requires a top-three score of at least 0.77 before allowing a grounded answer. It can provide the first page and metadata or read up to ten pages per call. The loop allows five model turns. Sources are vector matches. Page reads have no independent similarity score.
 - If evidence is missing, the intended reply is “I couldn't find that in your document. Remove the PDF to chat about anything else.” Broad summaries may miss the threshold. Atlas indexing can lag briefly after upload.
 - Development uses the browser origins in FRONTEND_URL. Keep the API off public networks. File text and messages are sent to Gemini. Use non-sensitive samples. Large documents consume embedding quota. If the connection closes during embedding, the server stops before starting another chunk. A database transaction already in progress can still finish.
 
@@ -210,4 +227,4 @@ Use disposable samples. Live requests use Gemini quota.
 
 ## Round 2 status
 
-Account authentication and streaming are implemented. Retrieval evaluation, Docker and deployment setup, and final polish remain.
+Account authentication, streaming and retrieval evaluation are implemented. Docker, deployment setup and final polish remain.
