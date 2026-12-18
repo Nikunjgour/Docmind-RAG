@@ -30,6 +30,15 @@ export default function App() {
   const confirm = useRef(null);
   const picker = useRef(null);
   const input = useRef(null);
+  const generation = useRef(null);
+
+  // Logout ya screen band hone par chalti hui request cancel karo.
+  useEffect(() => () => generation.current?.abort(), []);
+
+  // Stop button se sirf isi reply ka network connection band karo.
+  function stop() {
+    generation.current?.abort();
+  }
 
   // Pehli baar account ki list aur last active chat kholo.
   useEffect(() => {
@@ -176,17 +185,38 @@ export default function App() {
     const message = value.trim();
     if (!message || busy || doc === undefined) return;
     setDraft("");
-    setMessages([...messages, { message }]);
+    const controller = new AbortController();
+    generation.current = controller;
+    const turn = [...messages, { message }];
+    let reply = { answer: "", sources: [], toolsUsed: [], streaming: true };
+    setMessages([...turn, reply]);
+
+    // Tool chip, live Markdown aur sources ko usi reply mein update karo.
+    function onEvent(event, data) {
+      if (controller.signal.aborted) return;
+      if (event === "tool") reply = { ...reply, toolsUsed: [...reply.toolsUsed, data.name] };
+      if (event === "token") reply = { ...reply, answer: reply.answer + data.text };
+      if (event === "sources") reply = { ...reply, sources: data.sources };
+      setMessages([...turn, reply]);
+    }
+
+    // Done par title aur answer finalize karo. Adhura reply session mein nahi rehta.
     run("chat", async () => {
       try {
-        const { chat, ...reply } = await request("/chats/" + activeId + "/chat", "POST", { message }, { revision });
+        const { chat, ...metadata } = await request("/chats/" + activeId + "/chat", "POST", { message },
+          { revision, signal: controller.signal, onEvent });
         updateChat(chat);
-        setMessages([...messages, { message }, reply]);
+        setMessages([...turn, { ...reply, answer: reply.answer.trim(), ...metadata, streaming: false }]);
       } catch (err) {
         setMessages(messages);
         setDraft(value);
+        if (controller.signal.aborted) {
+          setNotice("Generation stopped. Your question is back in the composer.");
+          return;
+        }
         throw err;
       } finally {
+        generation.current = null;
         requestAnimationFrame(() => input.current?.focus());
       }
     });
@@ -242,7 +272,7 @@ export default function App() {
         {notice && <div className="status" role="status">{notice}</div>}
         {error && doc !== undefined && <div className="status error" role="alert">{error}
           <button className="icon" aria-label="Dismiss" onClick={() => setError("")}><X/></button></div>}
-        <Composer {...{ draft, setDraft, busy: locked, input, send, browse, doc }}/>
+        <Composer {...{ draft, setDraft, busy: locked, input, send, stop, browse, doc }}/>
       </footer>
     </main>
   </>;

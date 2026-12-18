@@ -4,6 +4,8 @@ Without a file, Gemini answers general questions. With a file, it searches the c
 
 ## Features
 
+- Watch Markdown answers appear as Gemini generates them. Tool chips appear when a lookup starts. Use **Stop generating** to cancel and edit the original question.
+
 - Sign up or log in with email and password. Reopen your account from another browser and sign out from the sidebar.
 - Keep one or two independent chats per account. Each has its own messages and an optional PDF or TXT file.
 - Switch chats from the sidebar or mobile drawer. Reloading restores the last active chat, its messages, tool chips and citations.
@@ -34,7 +36,8 @@ flowchart TD
     Agent <-->|Vector search, pages and overview| Atlas
     Agent -->|Answer or fallback| API
     Model -->|General answer| API
-    API -->|Answer, mode, tools and sources| UI
+    API -->|SSE tools, text and sources| UI
+    API -->|Save completed turn| Atlas
 ```
 
 ## Run locally
@@ -105,7 +108,7 @@ Run `npm test` for offline backend tests and `npm run build` for the production 
 - `backend/ai.js`, `chunker.js` and `weather.js` handle Gemini tools, text splitting and weather.
 - `backend/server.test.js` exercises the API with in-memory accounts and mocked external services.
 - `frontend/src/Auth.jsx` and `Auth.css` provide the protected workspace, login, signup and session state.
-- `frontend/src/api.js` sends authorized requests. `App.jsx`, `Sidebar.jsx`, `Welcome.jsx` and `Chat.jsx` render the workspace.
+- `frontend/src/api.js` sends authorized requests and `frontend/src/stream.js` reads SSE frames. `App.jsx`, `Sidebar.jsx`, `Welcome.jsx` and `Chat.jsx` render the workspace.
 
 ## Chats and storage
 
@@ -132,9 +135,23 @@ Send `Authorization: Bearer <token>` to `/auth/me` and all chat routes, includin
 | GET | /chats/:chatId/messages | — | {chat, messages} |
 | POST | /chats/:chatId/upload | Multipart field file, PDF or UTF-8 TXT up to 10 MB | {chat, skipped} |
 | DELETE | /chats/:chatId/document | — | Updated chat in general mode |
-| POST | /chats/:chatId/chat | JSON {message}, 1–4,000 characters | {chat, answer, sources, toolsUsed, mode} |
+| POST | /chats/:chatId/chat | JSON {message}, 1–4,000 characters | SSE stream with JSON event data |
 
 The UI sends `X-Document-Revision` on changes to an existing chat. Its value is the current document revision or `general`. HTTP 412 means another tab changed the file. Check the refreshed chat before trying again. A busy chat returns 409. The API allows 60 requests per IP per minute. Errors include an `error` message. The old unscoped endpoints have been removed.
+
+### Streaming contract
+
+Send the chat POST with the bearer token, JSON request body and `Accept: text/event-stream`. The UI uses fetch and a ReadableStream so it can attach the token. Authentication and validation errors still use JSON HTTP responses. Once the stream opens, each named event has one JSON data line and a blank line. Lines starting with a colon are keepalives.
+
+| Event | Data | Meaning |
+|---|---|---|
+| tool | {name} | A tool started. May repeat before an answer |
+| token | {text} | Append this Gemini text fragment to the Markdown answer |
+| sources | {sources} | Final citations, empty for general chat or a refusal |
+| done | {chat, mode, toolsUsed} | The full turn has been saved |
+| error | {error} | Generation or saving failed. Stop reading |
+
+**Stop generating** aborts the fetch and cancels active generation on the server. The UI discards incomplete text and restores the question. Only completed turns are written to MongoDB. If the connection drops just as the server saves, reload the conversation before retrying to avoid a duplicate.
 
 ## How it works
 
@@ -171,6 +188,10 @@ Drop a PDF or TXT onto the sidebar or use the paperclip. On phones, open the men
 
 Use disposable samples. Live requests use Gemini quota.
 
+- [ ] Request a long Markdown explanation. Check the live cursor, press Stop generating and verify that the question returns to the composer. Reload and confirm no partial answer was saved.
+- [ ] Let a reply finish. Refresh and verify the saved answer and tool chips. In document mode, check the Sources panel.
+- [ ] Go offline mid-reply. Confirm the error and restored draft, reconnect and check the conversation before resending.
+
 - [ ] Log out, visit `/` and verify the login screen. Open signup, try a malformed email and a short password, then create an account.
 - [ ] Refresh after signing in. Check the avatar and name, then log out. Try a wrong password before logging back in.
 - [ ] Create another account and verify the first account’s chats are absent. Log back into the first account and check its history.
@@ -189,4 +210,4 @@ Use disposable samples. Live requests use Gemini quota.
 
 ## Round 2 status
 
-Phase 1 adds account authentication. Streaming, retrieval evaluation, Docker and deployment setup, and final polish remain scheduled for phases 2–5.
+Account authentication and streaming are implemented. Retrieval evaluation, Docker and deployment setup, and final polish remain.

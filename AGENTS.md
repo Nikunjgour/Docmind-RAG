@@ -1,7 +1,7 @@
 ﻿# DocMind project memory
 Read this first each session. Open only relevant files. Keep this and README.md current. Round 2 is phased. Stop after each phase for “continue”. Add simple Hinglish comments above functions and important blocks. Keep tests offline and use env variables for URLs, models and secrets.
 
-Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One or two independent chats per account, one optional PDF/TXT per chat. JWT auth, no streaming yet. Keep DNS workaround, existing Atlas database and the single chunks_vector_index. No extra index or standalone script.
+Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One or two independent chats per account, one optional PDF/TXT per chat. JWT auth and authenticated SSE streaming. Keep DNS workaround, existing Atlas database and the single chunks_vector_index. No extra index or standalone script.
 
 ## File map
 - package.json — starts both dev servers with concurrently and forwards test and build commands.
@@ -17,7 +17,7 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - backend/package-lock.json — pinned server dependencies.
 - backend/server.js — Express routes, uploads and startup.
 - backend/db.js — Mongoose storage and vector search.
-- backend/ai.js — Gemini embeddings and tool loop.
+- backend/ai.js — Gemini embeddings, tool loop and streamed answer fragments.
 - backend/weather.js — keyless Open-Meteo geocoding and forecast using fetch, WMO descriptions and a shared five-second timeout.
 - backend/chunker.js — text splitting.
 - backend/embedDemo.js — pre-existing embedding example.
@@ -34,6 +34,7 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - frontend/src/api.js — bearer headers, 401 handling, startup retry, scoped requests and upload progress.
 - frontend/src/Sidebar.jsx — chat list, limit tooltip, file controls and help on desktop and mobile.
 - frontend/src/Welcome.jsx — original SVG illustration and mode-specific starters.
+- frontend/src/stream.js — UTF-8 SSE frame reader, errors and completion detection.
 - frontend/src/Chat.jsx — composer, Markdown answers, tools and sources.
 - backend/server.test.js — offline HTTP, chunking and Gemini loop tests.
 
@@ -46,7 +47,7 @@ Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/inval
 - GET /chats/:chatId/messages → {chat,messages} for the current transcript.
 - POST /chats/:chatId/upload multipart file (PDF/UTF-8 TXT, 10 MB) → {chat,skipped}.
 - DELETE /chats/:chatId/document → updated general-mode chat.
-- POST /chats/:chatId/chat {message} → {chat,answer,sources,toolsUsed,mode}.
+- POST /chats/:chatId/chat {message} → SSE tool {name}, token {text}, sources {sources}, done {chat,mode,toolsUsed} or error {error}. JSON errors before streaming.
 - Errors {error}. Unknown or foreign chat 404, busy chat 409, stale document 412. FRONTEND_URL allowlist, 60 requests/IP/min.
 
 ## Storage and decisions
@@ -66,6 +67,8 @@ Install once in root, backend and frontend with npm install. Run npm run dev fro
 frontend/.env requires VITE_API_URL.
 Done — Two chats, scoped API, history restoration, index migration, desktop and mobile sidebar, README. 12 offline tests, production build and JS syntax passed. Live Atlas tests with temporary synthetic vectors verified scoped retrieval, history and deletion. Test records cleaned up. Chrome desktop/mobile used a generated PDF with real Express routes and simulated storage and AI. Prior live Gemini and weather checks passed.
 Round 2 Phase 1 done — login, signup, ownership and sidebar account menu. Install, syntax, build and 13 offline tests passed. Chrome desktop and mobile flows checked with real Express auth, in-memory accounts and simulated Gemini. A separate live Atlas check verified signup, login, profile and cross-account 404. Both temporary accounts and chats were removed.
+Streaming done — fetch with bearer token, live Markdown, Stop via AbortController, draft recovery and save on completion. Install, syntax, build and 17 offline tests passed. Chrome checked with simulated chunks. Live Gemini general and document streaming passed on retry with a synthetic passage.
 Known issues — Atlas indexing can lag. Logout clears local storage credentials without server-side revocation. Back up legacy data before manual cleanup.
 After each completed round 2 phase, run install, build, tests and syntax checks, update docs, check the staged files for secrets, commit that phase separately and push to origin/main. Verify the remote commit before reporting success. Wait for “continue” before the next phase.
-Next — Phase 2 SSE streaming with tool, token, sources, done and error events, live Markdown and Stop via AbortController. Then Phase 3 evaluation and injection guard, Phase 4 Docker and deployment prep, Phase 5 final documentation and resume bullets.
+Give each commit a distinct, descriptive title based on the actual feature or fix. Omit phase labels and numbers from commit messages.
+Next — wait for “continue” before Phase 3 retrieval evaluation and document injection guard. Then Phase 4 Docker and deployment prep, Phase 5 final documentation and resume bullets.

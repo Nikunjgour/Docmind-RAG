@@ -1,4 +1,6 @@
-﻿const API = import.meta.env.VITE_API_URL?.replace(/\/+$/, "");
+﻿import { readEvents } from "./stream";
+
+const API = import.meta.env.VITE_API_URL?.replace(/\/+$/, "");
 const offline = "Cannot reach DocMind. Check that the backend is running.";
 export const tokenKey = "docmind-token";
 
@@ -18,12 +20,13 @@ function apiError(status, data, fallback) {
 }
 
 // Path aur request data se JSON lo. Login aur signup par token bhejne ki zaroorat nahi.
-export async function request(path, method = "GET", body, { signal, revision } = {}) {
+export async function request(path, method = "GET", body, { signal, revision, onEvent } = {}) {
   if (!API) throw new Error("Set VITE_API_URL in frontend/.env and restart Vite.");
   const token = ["/auth/login", "/auth/signup"].includes(path) ? null : localStorage.getItem(tokenKey);
   const response = await fetch(API + path, {
     method, signal,
     headers: {
+      ...(onEvent && { Accept: "text/event-stream" }),
       ...(token && { Authorization: "Bearer " + token }),
       ...(body && { "Content-Type": "application/json" }),
       ...(revision && { "X-Document-Revision": revision }),
@@ -31,6 +34,16 @@ export async function request(path, method = "GET", body, { signal, revision } =
     body: JSON.stringify(body),
   }).catch(() => { throw new TypeError(offline); });
   checkSession(response.status, token);
+  // Chat ka SSE body incrementally padho. Validation errors aur baaki routes JSON hi hain.
+  if (response.ok && onEvent) {
+    try {
+      return await readEvents(response.body, onEvent);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof SyntaxError)
+        throw new Error("Connection lost. Check the chat before sending again.");
+      throw error;
+    }
+  }
   const data = await response.json().catch(() => { throw new Error("Unexpected response from DocMind."); });
   if (!response.ok) throw apiError(response.status, data, "Request failed. Try again.");
   return data;

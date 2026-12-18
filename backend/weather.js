@@ -14,12 +14,13 @@ const conditions = {
 };
 
 // City ke naam se aaj ka weather ya clear error do.
-export async function getWeather(city, fetchData = fetch) {
+export async function getWeather(city, fetchData = fetch, cancel) {
   if (typeof city !== "string" || !city.trim() || city.length > 150)
     return { error: "Please specify a city for the weather lookup." };
 
   // Dono requests aur unke response ko padhne ke liye kul paanch second hain.
-  const signal = AbortSignal.timeout(5000);
+  const timeout = AbortSignal.timeout(5000);
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
   // URL se JSON lo aur HTTP failure par error do.
   async function read(url) {
     const response = await fetchData(url, { signal });
@@ -58,6 +59,7 @@ export async function getWeather(city, fetchData = fetch) {
     return { city: name, country, ...readings,
       description: conditions[current.weather_code] ?? "Conditions unavailable" };
   } catch (err) {
+    cancel?.throwIfAborted();
     if (signal.aborted || err.name === "TimeoutError")
       return { error: "Weather lookup timed out after 5 seconds. Please try again." };
     return { error: "Open-Meteo weather data is unavailable. Please try again later." };

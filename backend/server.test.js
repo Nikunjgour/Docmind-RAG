@@ -6,7 +6,8 @@ import { parse } from "dotenv";
 import assert from "node:assert/strict";
 import { ensureVectorIndex } from "./db.js";
 import { createApp } from "./server.js";
-import { chat, fallback } from "./ai.js";
+import { readEvents } from "../frontend/src/stream.js";
+import { chat, fallback, streamChat } from "./ai.js";
 import { getWeather } from "./weather.js";
 import { makeChunks } from "./chunker.js";
 
@@ -246,8 +247,12 @@ test("chat lifecycle, ownership, per-chat files, messages and stale tabs", async
   let embeddings = 0;
   const ai = {
     getEmbedding() { embeddings++; return [1]; },
-    chat: (history, message, tools) => chat(history, message, tools, async ({ contents, config }) =>
-      config?.toolConfig ? search : { text: contents[0].parts[0].text }),
+    // Mock stream se actual agent aur SSE route dono check karo.
+    streamChat: (history, message, tools, options) => streamChat(history, message, tools, options,
+      async function* ({ contents, config }) {
+        const parts = config.toolConfig ? search.candidates[0].content.parts : [{ text: contents[0].parts[0].text }];
+        yield { candidates: [{ content: { parts }, finishReason: "STOP" }] };
+      }),
   };
   const server = createApp(db, ai, testSecret).listen(0, "127.0.0.1");
   t.after(() => server.close());
@@ -262,6 +267,18 @@ test("chat lifecycle, ownership, per-chat files, messages and stale tabs", async
       body = JSON.stringify(body);
     }
     const res = await fetch(`http://${server.address().address}:${server.address().port}${path}`, { method, body, headers });
+    // Successful chat ek stream hai, baaki API responses JSON hain.
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {
+      assert.equal(res.status, status);
+      let answer = "";
+      const events = [];
+      const result = await readEvents(res.body, (name, data) => {
+        events.push(name);
+        if (name === "token") answer += data.text;
+      });
+      assert.deepEqual(events, result.mode === "document" ? ["tool", "token", "sources"] : ["token", "sources"]);
+      return { ...result, answer };
+    }
     const json = await res.json();
     assert.equal(res.status, status, JSON.stringify(json));
     return json;
@@ -414,4 +431,87 @@ test("disconnect during embedding stops further calls and preserves the active d
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls, 1);
   assert.equal(writes, 0);
+});
+
+// Gemini ke chunks mein tool signature bachna chahiye, private thought UI mein nahi jana chahiye.
+test("stream forwards live text only after document retrieval", async () => {
+  const events = [];
+  const options = { signal: new AbortController().signal, emit: (name, data) => events.push([name, data]) };
+  const tools = { search: async () => {
+    assert.deepEqual(events, [["tool", { name: "search_document" }]]);
+    return [{ score: 0.9, page: 1, content: "seven days" }];
+  }};
+  // Pehle tool aur phir do text chunks ki nakal karo.
+  async function* generate({ config, contents }) {
+    if (config.toolConfig) {
+      yield { candidates: [{ content: { parts: [{ thoughtSignature: "sig", functionCall: search.functionCalls[0] }] }, finishReason: "STOP" }] };
+      return;
+    }
+    assert.equal(contents.at(-2).parts[0].thoughtSignature, "sig");
+    yield { candidates: [{ content: { parts: [{ thought: true, text: "hidden" }, { text: "Seven " }] } }] };
+    assert.deepEqual(events.at(-1), ["token", { text: "Seven " }]);
+    yield { candidates: [{ content: { parts: [{ text: "days." }] }, finishReason: "STOP" }] };
+  }
+  const result = await streamChat([], "refund?", tools, options, generate);
+  assert.equal(result.answer, "Seven days.");
+  assert.equal(events.length, 3);
+  assert.equal(events.at(-1)[1].text, "days.");
+  events.length = 0;
+  const refused = await streamChat([], "unknown", { search: async () => [] }, options, generate);
+  assert.equal(refused.answer, fallback);
+  assert.deepEqual(events.at(-1), ["token", { text: fallback }]);
+});
+
+// Adhoore model stream ko complete reply mat maano.
+test("missing Gemini finish marker fails the turn", async () => {
+  await assert.rejects(streamChat([], "hello", null, { signal: new AbortController().signal, emit() {} },
+    async function* () { yield { candidates: [{ content: { parts: [{ text: "partial" }] } }] }; }),
+    /Incomplete Gemini turn/);
+});
+
+// Har byte alag bhejkar Unicode, heartbeat aur beech mein toote event ko test karo.
+test("SSE parser handles split UTF-8, error events and missing done", async () => {
+  function bytes(text) {
+    return new ReadableStream({ start(controller) {
+      for (const byte of new TextEncoder().encode(text)) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    } });
+  }
+  const frame = ': ping\n\nevent: token\ndata: {"text":"नमस्ते 🌞"}\n\n';
+  const done = await readEvents(bytes(frame + 'event: done\r\ndata: {"mode":"general"}\r\n\r\n'),
+    (name, data) => assert.equal(data.text, "नमस्ते 🌞"));
+  assert.equal(done.mode, "general");
+  await assert.rejects(readEvents(bytes(frame), () => {}), /Connection lost/);
+  await assert.rejects(readEvents(bytes('event: error\ndata: {"error":"quota"}\n\n'), () => {}), /quota/);
+});
+
+// HTTP connection band hone par model rukna chahiye aur DB mein kuch save nahi hona chahiye.
+test("stream failure and client cancellation leave history unchanged", { timeout: 5000 }, async t => {
+  const db = memoryDB();
+  const chat = db.createChat("first");
+  const aborted = Promise.withResolvers();
+  const ai = { async streamChat(history, message, tools, { signal, emit }) {
+    emit("token", { text: "partial" });
+    if (message === "fail") throw new Error("internal details");
+    await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+    aborted.resolve();
+    return { answer: "partial" };
+  }};
+  const server = createApp(db, ai, testSecret).listen(0, "127.0.0.1");
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await new Promise(resolve => server.once("listening", resolve));
+  // Local endpoint ko login wala token dekar request bhejo.
+  const send = (message, signal) => fetch(`http://${server.address().address}:${server.address().port}/chats/${chat.chatId}/chat`, {
+    method: "POST", signal, headers: { Authorization: "Bearer " + testToken("first"), "Content-Type": "application/json" },
+    body: JSON.stringify({ message }),
+  });
+  const failed = await send("fail");
+  await assert.rejects(readEvents(failed.body, () => {}), /interrupted/);
+  const controller = new AbortController();
+  const response = await send("stop", controller.signal);
+  await response.body.getReader().read();
+  controller.abort();
+  await aborted.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(db.history(chat.chatId), []);
 });

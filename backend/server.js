@@ -202,14 +202,52 @@ export function createApp(db = database, ai = gemini, secret = process.env.JWT_S
     const message = question(req.body?.message);
     const { chatId, document } = chat;
     const history = await db.history(chatId, true);
-    const result = await ai.chat(history, message, document && {
-      file: document.name, pageCount: document.pages,
-      search: async query => db.searchChunks(await ai.getEmbedding(query, "RETRIEVAL_QUERY"), chatId, document.revision),
-      read: (from, to) => db.readPages(chatId, document.revision, from, to),
+    // Auth aur validation ke baad hi SSE shuru karo, taaki pehle ke errors JSON mein milen.
+    const controller = new AbortController();
+    const { signal } = controller;
+    res.once("close", () => controller.abort());
+    res.set({
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
     });
-    const title = document || history.length ? chat.title : Array.from(message).slice(0, 30).join("");
-    const updated = await db.remember(chat, title, message, result);
-    res.json({ ...result, chat: publicChat(updated) });
+    res.flushHeaders();
+
+    // Har event ka JSON ek hi line par rakho, Markdown ki newlines bhi safe rahengi.
+    function emit(event, data) {
+      if (!res.destroyed && !res.writableEnded)
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    }
+    // Lambi tool request ke dauran proxy connection khula rakho.
+    const heartbeat = setInterval(() => {
+      if (!res.destroyed) res.write(": waiting\n\n");
+    }, 15000);
+
+    try {
+      const result = await ai.streamChat(history, message, document && {
+        file: document.name, pageCount: document.pages,
+        search: async query => {
+          const vector = await ai.getEmbedding(query, "RETRIEVAL_QUERY", signal);
+          signal.throwIfAborted();
+          return db.searchChunks(vector, chatId, document.revision);
+        },
+        read: (from, to) => db.readPages(chatId, document.revision, from, to),
+      }, { signal, emit });
+
+      // Stop ya disconnect par adhura jawab mat likho. Save ke baad hi done bhejo.
+      signal.throwIfAborted();
+      emit("sources", { sources: result.sources });
+      const title = document || history.length ? chat.title : Array.from(message).slice(0, 30).join("");
+      const updated = await db.remember(chat, title, message, result);
+      emit("done", { chat: publicChat(updated), mode: result.mode, toolsUsed: result.toolsUsed });
+    } catch (err) {
+      if (!signal.aborted) emit("error", { error: err.status === 429
+        ? "AI quota reached. Try again later."
+        : "The reply was interrupted. Please try again." });
+    } finally {
+      clearInterval(heartbeat);
+      if (!res.destroyed) res.end();
+    }
   }));
 
   app.use((req, res) => res.status(404).json({ error: "Route not found." }));

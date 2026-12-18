@@ -1,17 +1,21 @@
 ﻿import { useLayoutEffect, useRef } from "react";
 import Markdown from "react-markdown";
-import { ArrowUp, ChevronDown, Paperclip, BookOpen } from "lucide-react";
+import { ArrowUp, Square, ChevronDown, Paperclip, BookOpen } from "lucide-react";
 import { Mark } from "./Sidebar";
 import Welcome from "./Welcome";
 
+// Tool ke naam ko chhote chip label mein badlo.
 const labels = { get_weather: "Weather · Open-Meteo", search_document: "Searched document", read_pages: "Read pages", get_document_overview: "Checked overview" };
 
+// Live aur saved reply mein Markdown, tool chips aur citations dikhao.
 function Response({ reply }) {
   return <article className="response">
     <Mark/>
-    {!reply ? <span className="thinking" role="status">Thinking…</span> :
-      <div className="bubble">
-        <Markdown skipHtml components={{ img: () => null }}>{reply.answer}</Markdown>
+    <div className="bubble">
+        {/* Text aane tak status dikhao. Har naye chunk ke saath Markdown update karo. */}
+        {reply.answer ? <div className={reply.streaming ? "typing" : undefined}>
+          <Markdown skipHtml components={{ img: () => null }}>{reply.answer}</Markdown>
+        </div> : <span className="thinking" role="status">Thinking…</span>}
         <div className="tools">{[...new Set(reply.toolsUsed)].map(tool => <span key={tool}>{labels[tool] || tool}</span>)}</div>
         {reply.sources?.length > 0 && <details className="sources">
           <summary><BookOpen size={16}/>Sources ({reply.sources.length})<ChevronDown size={16}/></summary>
@@ -20,10 +24,11 @@ function Response({ reply }) {
             <p>{content}</p>
           </section>)}
         </details>}
-      </div>}
+    </div>
   </article>;
 }
 
+// Messages ki list ko order mein dikhao aur naya text aane par scroll karo.
 export function Conversation({ messages, busy, doc, send }) {
   const scroll = useRef(null);
   useLayoutEffect(() => {
@@ -33,12 +38,12 @@ export function Conversation({ messages, busy, doc, send }) {
   return <div className="scroll" ref={scroll}>
     {messages.length ? <div className="thread" role="log" aria-label="Conversation">
       {messages.map((item, i) => item.message ? <div className="question" key={i}>{item.message}</div> : <Response reply={item} key={i}/>)}
-      {busy === "chat" && <Response/>}
     </div> : <Welcome {...{ doc, busy, send }}/>}
   </div>;
 }
 
-export function Composer({ input, draft, setDraft, doc, busy, send, browse }) {
+// Draft ka size adjust karo. Reply aate waqt Send ki jagah Stop dikhao.
+export function Composer({ input, draft, setDraft, doc, busy, send, stop, browse }) {
   useLayoutEffect(() => {
     input.current.style.height = "auto";
     input.current.style.height = input.current.scrollHeight + "px";
@@ -54,7 +59,11 @@ export function Composer({ input, draft, setDraft, doc, busy, send, browse }) {
             send(draft);
           }
         }}/>
-      <button className="primary send" aria-label="Send message" disabled={!!busy || !draft.trim()}><ArrowUp size={21}/></button>
+      {busy === "chat" ?
+        <button key="stop" type="button" className="primary send" aria-label="Stop generating" title="Stop generating" onClick={stop}>
+          <Square size={16} fill="currentColor"/>
+        </button> :
+      <button key="send" className="primary send" aria-label="Send message" disabled={!!busy || !draft.trim()}><ArrowUp size={21}/></button>}
     </form>
     <small>DocMind can make mistakes. Check important information.</small>
   </>;
