@@ -1,4 +1,6 @@
-import { createRoot } from "react-dom/client";
+﻿import { createRoot } from "react-dom/client";
+import { AuthProvider } from "./Auth";
 import App from "./App.jsx";
 
-createRoot(document.getElementById("root")).render(<App />);
+// AuthProvider login verify karne ke baad hi chat app mount karta hai.
+createRoot(document.getElementById("root")).render(<AuthProvider><App /></AuthProvider>);

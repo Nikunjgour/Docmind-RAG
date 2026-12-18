@@ -1,7 +1,7 @@
 ﻿# DocMind project memory
-Read this first each session. Open only relevant files. Keep this and README.md current. All three requested phases are complete.
+Read this first each session. Open only relevant files. Keep this and README.md current. Round 2 is phased. Stop after each phase for “continue”. Add simple Hinglish comments above functions and important blocks. Keep tests offline and use env variables for URLs, models and secrets.
 
-Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One or two independent chats per browser, one optional PDF/TXT per chat. Local app without login or streaming. Keep DNS workaround, existing Atlas database and the single chunks_vector_index. No extra index or standalone script.
+Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One or two independent chats per account, one optional PDF/TXT per chat. JWT auth, no streaming yet. Keep DNS workaround, existing Atlas database and the single chunks_vector_index. No extra index or standalone script.
 
 ## File map
 - package.json — starts both dev servers with concurrently and forwards test and build commands.
@@ -11,7 +11,8 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - .gitignore — excludes dependencies, build output and secrets.
 - docker-compose.yml — legacy Atlas Local service, unused for this upgrade.
 - docs/sample.txt — refund and course test data.
-- backend/.env — ignored local settings.
+- backend/.env and backend/.env.example — ignored settings and tracked template.
+- backend/auth.js — signup, login, profile, bcryptjs and seven-day HS256 JWT middleware.
 - backend/package.json — server dependencies and scripts.
 - backend/package-lock.json — pinned server dependencies.
 - backend/server.js — Express routes, uploads and startup.
@@ -27,14 +28,18 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - frontend/src/main.jsx — React mount.
 - frontend/src/App.jsx — mode, requests, theme, replacement dialog and state.
 - frontend/src/App.css — responsive layout, themes and animations.
-- frontend/src/api.js — browser client ID, startup retry, scoped requests and upload progress.
+- frontend/.env and frontend/.env.example — ignored API origin and tracked template.
+- frontend/src/Auth.jsx — AuthContext, session restore and expiry, login/signup, protected app and theme.
+- frontend/src/Auth.css — responsive auth screens and account menu.
+- frontend/src/api.js — bearer headers, 401 handling, startup retry, scoped requests and upload progress.
 - frontend/src/Sidebar.jsx — chat list, limit tooltip, file controls and help on desktop and mobile.
 - frontend/src/Welcome.jsx — original SVG illustration and mode-specific starters.
 - frontend/src/Chat.jsx — composer, Markdown answers, tools and sources.
 - backend/server.test.js — offline HTTP, chunking and Gemini loop tests.
 
 ## API (JSON unless noted)
-Send X-Client-Id on /chats routes. The UI sends X-Document-Revision (revision or general) on changes to existing chats. No legacy unscoped routes.
+Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/invalid tokens, 404 for foreign chats. The UI sends X-Document-Revision (revision or general) on changes to existing chats. No legacy unscoped routes.
+- POST /auth/signup {name,email,password} → 201 {token,user}. POST /auth/login {email,password} → {token,user}. GET /auth/me → {user}. Auth limit 10/IP/min.
 - GET /health → {status:"ok"}.
 - GET /chats → summaries, auto-create if empty. POST /chats → 201 summary or 409 when full.
 - DELETE /chats/:chatId → remaining summaries, auto-create after last deletion.
@@ -42,23 +47,25 @@ Send X-Client-Id on /chats routes. The UI sends X-Document-Revision (revision or
 - POST /chats/:chatId/upload multipart file (PDF/UTF-8 TXT, 10 MB) → {chat,skipped}.
 - DELETE /chats/:chatId/document → updated general-mode chat.
 - POST /chats/:chatId/chat {message} → {chat,answer,sources,toolsUsed,mode}.
-- Errors {error}. Unknown or foreign chat 404, busy chat 409, stale document 412. Loopback origins, 60 requests/IP/min.
+- Errors {error}. Unknown or foreign chat 404, busy chat 409, stale document 412. FRONTEND_URL allowlist, 60 requests/IP/min.
 
 ## Storage and decisions
-- chats holds chatId (UUID), clientId, title, createdAt, updatedAt, document (null or name, pages, hash, revision). Two possible internal _id slots per client enforce the limit. New public UUID on reuse. Title from first 30 characters or filename.
+- users stores name, email (lowercase unique), passwordHash (bcryptjs), createdAt. No hashes in responses.
+- chats holds chatId (UUID), userId, title, createdAt, updatedAt, document (null or name, pages, hash, revision). Two possible internal _id slots per user enforce the limit. New public UUID on reuse. Title from first 30 characters or filename.
 - sessions keyed by _id=chatId. Store full current messages with role, text, mode, sources and toolsUsed. Send only the last ten messages to Gemini.
 - pages and chunks include chatId, revision, 1-based page. Pages store text. Chunks store source, content and embedding. Vector prefilter by chatId, post-filter by revision.
 - Startup replaces an outdated chunks_vector_index in place by dropping and recreating the same name (chunks.embedding, 768 cosine and filter chatId). Wait until queryable. Never auto-delete legacy data. Old chunks without chatId are excluded. See README for one-time cleanup.
-- UI uses docmind-client, docmind-active-chat and docmind-theme in localStorage. Browser IDs separate clients without authentication. Confirm deletion and replacement. Preserve drafts while switching.
-- General chat only — Gemini chooses get_weather(city) for current weather or temperature. Max three model turns. Normal replies have empty toolsUsed. The Weather · Open-Meteo chip indicates an attempted lookup. No extra env vars. Never expose this tool when a PDF or TXT is loaded.
+- UI stores docmind-token, docmind-active-chat:<userId> and docmind-theme in localStorage. Login and signup are public. Clear auth on logout, 401 or expiry. Old chats without userId stay inaccessible. For cleanup match child records by legacy chat IDs only.
+- General chat only — Gemini chooses get_weather(city) for current weather or temperature. Max three model turns. Normal replies have empty toolsUsed. The Weather · Open-Meteo chip indicates an attempted lookup. Weather endpoints come from env. Never expose this tool when a PDF or TXT is loaded.
 - Skip duplicate file bytes in the same chat. Embed before replacing data transactionally. File changes clear only that chat's session and file data. No OCR.
 - Gemini writes search_document query from history. Top 3, best score >= MIN_SCORE 0.75 plus PDF-only prompt, read_pages (max 10) and get_document_overview. Five model turns max. Preserve thought signatures.
 
 ## Commands and status
-backend/.env (ignored) needs PORT (default 4000), MONGODB_URI, GEMINI_API_KEY, GEN_MODEL, EMBED_MODEL (moved original value here). Never hardcode models or keys.
+backend/.env needs PORT, MONGODB_URI, GEMINI_API_KEY, GEN_MODEL, EMBED_MODEL, JWT_SECRET, FRONTEND_URL, GEOCODING_URL and FORECAST_URL. See the two .env.example files. Keep the existing chunks_vector_index and its definition.
 Install once in root, backend and frontend with npm install. Run npm run dev from rag-js to launch both servers together. Ctrl+C stops both. Root npm test runs backend tests and npm run build builds the UI. Use node --check for JS files.
-Optional frontend/.env VITE_API_URL defaults to http://localhost:4000.
+frontend/.env requires VITE_API_URL.
 Done — Two chats, scoped API, history restoration, index migration, desktop and mobile sidebar, README. 12 offline tests, production build and JS syntax passed. Live Atlas tests with temporary synthetic vectors verified scoped retrieval, history and deletion. Test records cleaned up. Chrome desktop/mobile used a generated PDF with real Express routes and simulated storage and AI. Prior live Gemini and weather checks passed.
-Known issues — Atlas indexing can lag after upload. Large files use one embedding request per chunk. Browser IDs do not recover after clearing site storage.
-In progress — none.
-Next — optional live end-to-end PDF + Gemini checklist in README. Use disposable samples only.
+Round 2 Phase 1 done — login, signup, ownership and sidebar account menu. Install, syntax, build and 13 offline tests passed. Chrome desktop and mobile flows checked with real Express auth, in-memory accounts and simulated Gemini. A separate live Atlas check verified signup, login, profile and cross-account 404. Both temporary accounts and chats were removed.
+Known issues — Atlas indexing can lag. Logout clears local storage credentials without server-side revocation. Back up legacy data before manual cleanup.
+After each completed round 2 phase, run install, build, tests and syntax checks, update docs, check the staged files for secrets, commit that phase separately and push to origin/main. Verify the remote commit before reporting success. Wait for “continue” before the next phase.
+Next — Phase 2 SSE streaming with tool, token, sources, done and error events, live Markdown and Stop via AbortController. Then Phase 3 evaluation and injection guard, Phase 4 Docker and deployment prep, Phase 5 final documentation and resume bullets.

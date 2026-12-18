@@ -1,4 +1,8 @@
 ﻿import test from "node:test";
+import jwt from "jsonwebtoken";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { parse } from "dotenv";
 import assert from "node:assert/strict";
 import { ensureVectorIndex } from "./db.js";
 import { createApp } from "./server.js";
@@ -6,6 +10,20 @@ import { chat, fallback } from "./ai.js";
 import { getWeather } from "./weather.js";
 import { makeChunks } from "./chunker.js";
 
+// Test ki settings example file se lo. Local secret ya API par depend mat karo.
+const settings = parse(readFileSync(new URL("./.env.example", import.meta.url)));
+const testSecret = randomBytes(48).toString("hex");
+const origin = settings.FRONTEND_URL.split(",")[0];
+process.env.FRONTEND_URL = settings.FRONTEND_URL;
+process.env.GEOCODING_URL = settings.GEOCODING_URL;
+process.env.FORECAST_URL = settings.FORECAST_URL;
+
+// Mock accounts ke liye sirf test secret se chhote session banao.
+function testToken(id) {
+  return jwt.sign({ sub: id }, testSecret, { expiresIn: "10m" });
+}
+
+// Overlap aur chunk size check karo.
 test("sentence chunks overlap and bound long unbroken text", () => {
   const first = "word ".repeat(70) + "end.";
   const chunks = makeChunks(first + " " + "next ".repeat(80));
@@ -14,12 +32,14 @@ test("sentence chunks overlap and bound long unbroken text", () => {
   assert.deepEqual(makeChunks("x".repeat(1010)).map(s => s.length), [500, 500, 210]);
 });
 
+// Fake Gemini tool call ka response banao.
 function call(name, args = {}) {
   const fn = { name, args };
   return { functionCalls: [fn], candidates: [{ content: { role: "model", parts: [{ functionCall: fn }] } }] };
 }
 const search = call("search_document", { query: "refund" });
 
+// Open-Meteo ke mock response ko verify karo.
 test("weather maps Open-Meteo data with one shared timeout and preserves zeros", async () => {
   const requests = [];
   const result = await getWeather("Indore", async (url, { signal }) => {
@@ -42,6 +62,7 @@ test("weather maps Open-Meteo data with one shared timeout and preserves zeros",
     humidityPercent: 60, windKmh: 8, todayMinC: 14, todayMaxC: 25, rainChancePercent: 0, description: "Clear" });
 });
 
+// Weather failure ka message check karo.
 test("weather failures are explained to Gemini without another lookup", async () => {
   const missing = await getWeather("unknown", async () => Response.json({}));
   assert.match(missing.error, /City not found/);
@@ -58,6 +79,7 @@ test("weather failures are explained to Gemini without another lookup", async ()
   assert.deepEqual(result.toolsUsed, ["get_weather"]);
 });
 
+// General chat ke teen turns ki limit check karo.
 test("general chat offers only weather and stops at three turns", async () => {
   let turns = 0;
   const result = await chat([], "weather of Indore", null, async ({ config }) => {
@@ -70,6 +92,7 @@ test("general chat offers only weather and stops at three turns", async () => {
   assert.equal(result.toolsUsed.length, 2);
 });
 
+// Greeting aur PDF chat mein weather band rakho.
 test("hello stays plain and document chat cannot use weather", async () => {
   const noLookup = () => assert.fail("unexpected weather request");
   const hello = await chat([], "hello", null, async () => ({ text: "Hi!" }), noLookup);
@@ -82,6 +105,7 @@ test("hello stays plain and document chat cannot use weather", async () => {
   assert.deepEqual(doc.toolsUsed, []);
 });
 
+// Kam score par answer rokna check karo.
 test("low scores and direct answers cannot bypass retrieval", async () => {
   const tools = { search: async () => [{ score: 0.7499 }] };
   for (const response of [search, { text: "outside knowledge" }, call("get_document_overview")]) {
@@ -91,6 +115,7 @@ test("low scores and direct answers cannot bypass retrieval", async () => {
   }
 });
 
+// Follow-up aur page range ka test chalao.
 test("follow-up keeps history, rejects oversized range and finishes within five calls", async () => {
   const hit = { page: 1, score: 0.8, content: "seven days" };
   const tools = {
@@ -110,35 +135,55 @@ test("follow-up keeps history, rejects oversized range and finishes within five 
   assert.deepEqual(result.toolsUsed, ["search_document", "get_document_overview", "read_pages"]);
 });
 
+// Bina Atlas ke users, chats aur files ko memory mein rakho.
 function memoryDB() {
+  const users = new Map();
   const chats = new Map(), sessions = new Map(), files = new Map();
   return {
     files, sessions,
-    listChats: clientId => [...chats.values()].filter(chat => chat.clientId === clientId),
-    findChat(clientId, id) {
-      const chat = chats.get(id);
-      return chat?.clientId === clientId ? chat : null;
+    // Signup ke liye unique email rule ka local version.
+    createUser(fields) {
+      if (users.has(fields.email)) throw Object.assign(new Error("Duplicate"), { code: 11000 });
+      const user = { _id: crypto.randomUUID(), ...fields };
+      users.set(fields.email, user);
+      return user;
     },
-    createChat(clientId) {
-      const chat = { clientId, chatId: crypto.randomUUID(), document: null, title: "New chat" };
+    // Login ke liye email se record do.
+    userByEmail: email => users.get(email),
+    // Profile lookup mein test ke do accounts bhi allow karo.
+    userById: id => [...users.values()].find(user => user._id === id)
+      ?? (["first", "other"].includes(id) ? { _id: id, name: id } : null),
+    listChats: userId => [...chats.values()].filter(chat => chat.userId === userId),
+    // Sirf matching account ki chat return karo.
+    findChat(userId, id) {
+      const chat = chats.get(id);
+      return chat?.userId === userId ? chat : null;
+    },
+    // Nayi ID par khaali chat rakho.
+    createChat(userId) {
+      const chat = { userId, chatId: crypto.randomUUID(), document: null, title: "New chat" };
       chats.set(chat.chatId, chat);
       return chat;
     },
+    // Test chat, file aur history saath hatao.
     deleteChat({ chatId }) {
       files.delete(chatId);
       sessions.delete(chatId);
       chats.delete(chatId);
     },
+    // Ek chat ki file badal kar uska transcript clear karo.
     replaceDocument(chat, document, pages, chunks) {
       sessions.delete(chat.chatId);
       if (document) files.set(chat.chatId, { pages, chunks });
       else files.delete(chat.chatId);
       return Object.assign(chat, { document, title: document?.name ?? "New chat" });
     },
+    // Model ke liye das aur UI ke liye saare messages do.
     history(id, recent) {
       const history = sessions.get(id) ?? [];
       return recent ? history.slice(-10) : history;
     },
+    // Test ke sawaal aur jawab chat mein jodo.
     remember(chat, title, message, { answer, ...info }) {
       const history = this.history(chat.chatId);
       history.push({ role: "user", text: message }, { role: "model", text: answer, ...info });
@@ -149,6 +194,53 @@ function memoryDB() {
   };
 }
 
+// Local server aur memory DB se signup, login, expiry aur rate limit check karo.
+test("auth validates fields, normalizes accounts, signs for seven days and limits attempts", async t => {
+  const db = memoryDB();
+  const server = createApp(db, {}, testSecret).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise(resolve => server.once("listening", resolve));
+  const base = "http://" + server.address().address + ":" + server.address().port;
+
+  // Test request ko real localhost Express handler tak bhejo. Koi external service nahi.
+  async function auth(path, status, body, token) {
+    const res = await fetch(base + "/auth/" + path, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json", ...(token && { Authorization: "Bearer " + token }) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json();
+    assert.equal(res.status, status);
+    assert.equal(JSON.stringify(data).includes("passwordHash"), false);
+    return data;
+  }
+
+  // Har run mein random test password use karo.
+  const account = { name: "  Demo User ", email: " Demo@Example.org ", password: randomBytes(16).toString("hex") };
+  await auth("signup", 400, { ...account, email: "invalid" });
+  await auth("signup", 400, { ...account, password: "tiny" });
+  const signup = await auth("signup", 201, account);
+  const claims = jwt.verify(signup.token, testSecret);
+  assert.equal(claims.exp - claims.iat, 7 * 86400);
+  assert.equal(signup.user.email, "demo@example.org");
+  assert.equal(signup.user.name, "Demo User");
+  const saved = await db.userByEmail(signup.user.email);
+  assert.ok(saved.passwordHash.startsWith("$2"));
+  assert.equal(saved.password, undefined);
+  await auth("signup", 409, { ...account, email: signup.user.email });
+
+  // Galat email aur galat password ka response ek hi hona chahiye.
+  const bad = await auth("login", 401, { ...account, password: account.password + "x" });
+  assert.deepEqual(bad, { error: "Invalid email or password" });
+  assert.deepEqual(await auth("login", 401, { ...account, email: "other@example.org" }), bad);
+  const login = await auth("login", 200, account);
+  assert.deepEqual((await auth("me", 200, null, login.token)).user, signup.user);
+  await auth("me", 401, null, jwt.sign({ sub: claims.sub }, testSecret, { expiresIn: -1 }));
+  await auth("me", 401, null, jwt.sign({ sub: claims.sub }, randomBytes(32), { expiresIn: "7d" }));
+  await auth("me", 429, null, login.token);
+});
+
+// Test accounts ki chat ownership aur files verify karo.
 test("chat lifecycle, ownership, per-chat files, messages and stale tabs", async t => {
   const db = memoryDB();
   let embeddings = 0;
@@ -157,30 +249,32 @@ test("chat lifecycle, ownership, per-chat files, messages and stale tabs", async
     chat: (history, message, tools) => chat(history, message, tools, async ({ contents, config }) =>
       config?.toolConfig ? search : { text: contents[0].parts[0].text }),
   };
-  const server = createApp(db, ai).listen(0, "127.0.0.1");
+  const server = createApp(db, ai, testSecret).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
-  async function api(path, method = "GET", body, status = 200, client = "browser", revision) {
+  // Test account ke signed token ke saath request bhejo aur status check karo.
+  async function api(path, method = "GET", body, status = 200, account = "first", revision) {
     const headers = {};
-    if (client) headers["X-Client-Id"] = client;
+    if (account) headers.Authorization = "Bearer " + testToken(account);
     if (revision) headers["X-Document-Revision"] = revision;
     if (body && !(body instanceof FormData)) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(body);
     }
-    const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, body, headers });
+    const res = await fetch(`http://${server.address().address}:${server.address().port}${path}`, { method, body, headers });
     const json = await res.json();
     assert.equal(res.status, status, JSON.stringify(json));
     return json;
   }
+  // Text ya bytes ko multipart file bana kar test route par bhejo.
   function upload(path, name, text, status, revision) {
     const form = new FormData();
     form.append("file", new Blob([text]), name);
-    return api(path + "/upload", "POST", form, status, "browser", revision);
+    return api(path + "/upload", "POST", form, status, "first", revision);
   }
   assert.equal((await api("/health")).status, "ok");
   await api("/document", "GET", undefined, 404);
-  await api("/chats", "GET", undefined, 400, null);
+  await api("/chats", "GET", undefined, 401, null);
   const [start, concurrent] = await Promise.all([api("/chats"), api("/chats")]);
   assert.deepEqual(start, concurrent);
   assert.equal(start.length, 1);
@@ -215,7 +309,7 @@ test("chat lifecycle, ownership, per-chat files, messages and stale tabs", async
   assert.equal(db.files.get(start[0].chatId).pages[0].chatId, start[0].chatId);
   assert.equal(db.files.get(start[0].chatId).chunks[0].chatId, start[0].chatId);
   await upload(a, "two.txt", "new content");
-  await api(a + "/document", "DELETE", undefined, 412, "browser", first.chat.document.revision);
+  await api(a + "/document", "DELETE", undefined, 412, "first", first.chat.document.revision);
   assert.deepEqual((await api(a + "/messages")).messages, []);
   assert.equal((await api(b + "/messages")).messages.length, 4);
   assert.equal((await send(b, "hello")).mode, "general");
@@ -233,19 +327,23 @@ test("chat lifecycle, ownership, per-chat files, messages and stale tabs", async
   assert.equal(fresh[0].title, "New chat");
 });
 
+// Mock vector index ko update aur wait karke dekho.
 test("startup rebuilds only an outdated named vector index and waits for readiness", async () => {
   let index = { latestDefinition: { fields: [] }, queryable: true };
   let drops = 0, creates = 0, polls = 0;
   const collection = {
+    // Index ka current test status do.
     listSearchIndexes(name) {
       assert.equal(name, "chunks_vector_index");
       return { toArray: async () => index ? [index] : [] };
     },
+    // Sirf test index ko hatane ki ginti rakho.
     async dropSearchIndex(name) {
       assert.equal(name, "chunks_vector_index");
       drops++;
       index = null;
     },
+    // Expected fields milne par fake build shuru karo.
     async createSearchIndex({ name, definition }) {
       assert.equal(name, "chunks_vector_index");
       creates++;
@@ -261,20 +359,22 @@ test("startup rebuilds only an outdated named vector index and waits for readine
   assert.deepEqual([drops, creates, polls], [1,1,1]);
 });
 
+// Browser origin ki allowlist check karo.
 test("local browser origins work and unrelated websites cannot modify the document", async t => {
   let writes = 0;
-  const server = createApp({ current: () => null, replaceDocument: () => writes++ }).listen(0, "127.0.0.1");
+  const server = createApp({ replaceDocument: () => writes++ }, {}, testSecret).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
-  const url = `http://127.0.0.1:${server.address().port}/health`;
-  const origin = "http://localhost:5173";
+  const url = `http://${server.address().address}:${server.address().port}/health`;
+
   const res = await fetch(url, { headers: { origin } });
   assert.equal(res.headers.get("access-control-allow-origin"), origin);
-  const denied = await fetch(url.replace("/health", "/chats/test"), { method: "DELETE", headers: { origin: "https://example.org" } });
+  const denied = await fetch(url.replace("/health", "/chats/test"), { method: "DELETE", headers: { origin: origin.replace("localhost","unlisted.invalid") } });
   assert.equal(denied.status, 403);
   assert.equal(writes, 0);
 });
 
+// Document tool ki paanch turns wali limit check karo.
 test("document mode stops after five model turns even if calls keep coming", async () => {
   let turns = 0;
   const tools = { search: async () => [{ page: 2, content: "refund", score: 0.75 }] };
@@ -287,13 +387,14 @@ test("document mode stops after five model turns even if calls keep coming", asy
   assert.deepEqual(result.sources, []);
 });
 
+// Upload cancel karne ke baad embedding count check karo.
 test("disconnect during embedding stops further calls and preserves the active document", async t => {
   const { promise: started, resolve: signalStart } = Promise.withResolvers();
   const { promise: release, resolve: resume } = Promise.withResolvers();
   let calls = 0, writes = 0;
-  const db = { findChat: () => ({ chatId: "test", document: null }), replaceDocument: () => writes++ };
+  const db = { ...memoryDB(), findChat: () => ({ chatId: "test", document: null }), replaceDocument: () => writes++ };
   const ai = { async getEmbedding() { calls++; signalStart(); await release; return [1]; } };
-  const app = createApp(db, ai);
+  const app = createApp(db, ai, testSecret);
   const { promise: closed, resolve: signalClose } = Promise.withResolvers();
   const server = app.listen(0, "127.0.0.1");
   server.prependOnceListener("request", (req, res) => res.once("close", signalClose));
@@ -301,9 +402,10 @@ test("disconnect during embedding stops further calls and preserves the active d
   await new Promise(resolve => server.once("listening", resolve));
   const form = new FormData();
   form.append("file", new Blob(["word ".repeat(300)]), "large.txt");
+  // Upload ke beech connection tod kar quota guard check karo.
   const controller = new AbortController();
-  const pending = fetch(`http://127.0.0.1:${server.address().port}/chats/test/upload`,
-    { method: "POST", headers: { "X-Client-Id": "client" }, body: form, signal: controller.signal });
+  const pending = fetch(`http://${server.address().address}:${server.address().port}/chats/test/upload`,
+    { method: "POST", headers: { Authorization: "Bearer " + testToken("first") }, body: form, signal: controller.signal });
   await started;
   controller.abort();
   await assert.rejects(pending, { name: "AbortError" });

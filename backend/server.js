@@ -4,33 +4,39 @@ import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import express from "express";
 import cors from "cors";
+import { createAuth } from "./auth.js";
 import multer from "multer";
 import { PDFParse } from "pdf-parse";
 import * as database from "./db.js";
 import { makeChunks } from "./chunker.js";
 import * as gemini from "./ai.js";
 
+// Atlas ke DNS lookup ke liye purana workaround rakho.
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 
 class RequestError extends Error {
+  // Message aur status ko client error mein rakho.
   constructor(message, status = 400) {
     super(message);
     this.status = status;
   }
 }
 
+// Request ka message validate karke saaf text do.
 function question(value) {
   if (typeof value !== "string" || !value.trim() || value.length > 4000)
     throw new RequestError("Enter a message of 1 to 4000 characters.");
   return value.trim();
 }
 
+// Chat record se UI ki summary banao, owner aur hash hatao.
 function publicChat({ chatId, title, createdAt, updatedAt, document }) {
   return { chatId, title, createdAt, updatedAt, document: document && {
     name: document.name, pages: document.pages, revision: document.revision,
   } };
 }
 
+// Upload ko padh kar har page ka text alag do.
 async function extract(file, pdf) {
   if (!pdf) {
     try {
@@ -43,6 +49,7 @@ async function extract(file, pdf) {
   }
   if (!file.buffer.subarray(0, 5).equals(Buffer.from("%PDF-")))
     throw new RequestError("This file is not a PDF.");
+  // PDF parser ka kaam khatam hote hi memory chhodo.
   const parser = new PDFParse({ data: file.buffer });
   try {
     return (await parser.getText()).pages.map(page => page.text);
@@ -53,71 +60,82 @@ async function extract(file, pdf) {
   }
 }
 
-function rateLimit() {
+// IP aur limit se ek minute ka request counter banao.
+function rateLimit(limit) {
   const counts = new Map();
   setInterval(() => counts.clear(), 60000).unref();
+  // Limit cross hui toh 429 do.
   return (req, res, next) => {
     const count = (counts.get(req.ip) ?? 0) + 1;
     counts.set(req.ip, count);
-    if (count > 60) throw new RequestError("Too many requests. Try again in a minute.", 429);
+    if (count > limit) throw new RequestError("Too many requests. Try again in a minute.", 429);
     next();
   };
 }
 
-export function createApp(db = database, ai = gemini) {
+// DB, AI aur JWT secret se Express app taiyaar karo.
+export function createApp(db = database, ai = gemini, secret = process.env.JWT_SECRET) {
   const app = express();
+  const auth = createAuth(db, secret);
+  const origins = new Set(process.env.FRONTEND_URL?.split(",").map(value => value.trim()).filter(Boolean));
   app.use(cors({
+    // Browser origin ko env ki allowed list se milaao.
     origin(origin, done) {
-      if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin))
+      if (!origin || origins.has(origin))
         return done(null, true);
-      done(new RequestError("Open DocMind from a local browser address.", 403));
+      done(new RequestError("Origin not allowed.", 403));
     },
-  }), rateLimit(), express.json({ limit: "32kb" }));
+  }), rateLimit(60), express.json({ limit: "32kb" }));
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0 } });
 
+  // Bina login ke server status do.
   app.get("/health", (req, res) => res.json({ status: "ok" }));
-  app.use("/chats", (req, res, next) => {
-    const id = req.get("X-Client-Id");
-    if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))
-      throw new RequestError("Provide a valid X-Client-Id header.");
-    req.clientId = id;
+  // Login aur chat ke private responses browser cache mein mat rakho.
+  app.use(["/auth", "/chats"], (req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
   });
+  // Har IP ko ek minute mein das auth requests do. Upload padhne se pehle bhi login check karo.
+  app.use("/auth", rateLimit(10), auth.router);
+  app.use("/chats", auth.requireUser);
 
-  // Serialize list changes per browser, including first use from multiple tabs.
+  // Ek account ki tabs se aayi list updates ko order mein chalao.
   const lists = new Map();
   const manage = handler => async (req, res) => {
-    const id = req.clientId;
+    const id = req.userId;
     const previous = lists.get(id) ?? Promise.resolve();
     const pending = previous.catch(() => {}).then(() => handler(req, res));
     lists.set(id, pending);
     try { await pending; }
     finally { if (lists.get(id) === pending) lists.delete(id); }
   };
-  async function list(clientId) {
-    const chats = await db.listChats(clientId);
-    if (!chats.length) chats.push(await db.createChat(clientId, chats));
+  // User ki list khaali ho toh pehli chat banao.
+  async function list(userId) {
+    const chats = await db.listChats(userId);
+    if (!chats.length) chats.push(await db.createChat(userId, chats));
     return chats.map(publicChat);
   }
 
-  app.get("/chats", manage(async (req, res) => res.json(await list(req.clientId))));
+  // Login wale account ki chat summaries do.
+  app.get("/chats", manage(async (req, res) => res.json(await list(req.userId))));
+  // Do chats ke baad nayi chat banane se roko.
   app.post("/chats", manage(async (req, res) => {
-    const chats = await db.listChats(req.clientId);
+    const chats = await db.listChats(req.userId);
     if (chats.length >= 2) throw new RequestError("Max 2 chats. Delete one to start a new one.", 409);
-    const chat = await db.createChat(req.clientId, chats);
+    const chat = await db.createChat(req.userId, chats);
     res.status(201).json(publicChat(chat));
   }));
 
-  // A long upload in one chat must never lock another chat.
+  // Lambi upload sirf usi chat ko busy rakhegi, doosri chat chalegi.
   const busy = new Set();
+  // Owner aur file revision verify karke hi route chalao.
   const scoped = handler => async (req, res) => {
     const { chatId } = req.params;
-    const key = req.clientId + ":" + chatId;
+    const key = req.userId + ":" + chatId;
     if (busy.has(key)) throw new RequestError("This chat is busy. Try again shortly.", 409);
     busy.add(key);
     try {
-      const chat = await db.findChat(req.clientId, chatId);
+      const chat = await db.findChat(req.userId, chatId);
       if (!chat) throw new RequestError("Chat not found. Refresh your chat list.", 404);
       const expected = req.get("X-Document-Revision");
       if (expected !== undefined && expected !== (chat.document?.revision ?? "general"))
@@ -128,15 +146,18 @@ export function createApp(db = database, ai = gemini) {
     }
   };
 
+  // Sirf chuni hui chat hatao aur bachi hui list do.
   app.delete("/chats/:chatId", manage(scoped(async (req, res, chat) => {
     await db.deleteChat(chat);
-    res.json(await list(req.clientId));
+    res.json(await list(req.userId));
   })));
 
+  // Chat ke messages aur metadata UI ko do.
   app.get("/chats/:chatId/messages", scoped(async (req, res, chat) => {
     res.json({ chat: publicChat(chat), messages: await db.history(chat.chatId) });
   }));
 
+  // File validate karo aur wahi content dobara aaye toh skip karo.
   app.post("/chats/:chatId/upload", upload.single("file"), scoped(async (req, res, chat) => {
     const previous = chat.document;
     const { chatId } = chat;
@@ -148,13 +169,14 @@ export function createApp(db = database, ai = gemini) {
     if (previous?.hash === hash && /\.pdf$/i.test(previous.name) === pdf)
       return res.json({ chat: publicChat(chat), skipped: true });
 
+    // Naye pages ke vectors pehle banao, phir file badlo.
     const revision = randomUUID();
     const texts = await extract(file, pdf);
     const pages = texts.map((text, i) => ({ chatId, page: i + 1, text, revision }));
     const chunks = [];
     for (const { page, text } of pages) {
       for (const content of makeChunks(text)) {
-        // A closed tab should not keep spending quota on the remaining chunks.
+        // Tab band ho gaya toh baaki chunks ke liye quota mat kharch karo.
         if (res.destroyed) return;
         const embedding = await ai.getEmbedding(content);
         chunks.push({ chatId, revision, source: file.originalname, page, content, embedding });
@@ -169,11 +191,13 @@ export function createApp(db = database, ai = gemini) {
     res.json({ chat: publicChat(updated), skipped: false });
   }));
 
+  // File hata kar isi chat ko general mode mein laao.
   app.delete("/chats/:chatId/document", scoped(async (req, res, chat) => {
     const updated = chat.document ? await db.replaceDocument(chat, null) : chat;
     res.json(publicChat(updated));
   }));
 
+  // History aur active file se jawab lo aur dono messages save karo.
   app.post("/chats/:chatId/chat", scoped(async (req, res, chat) => {
     const message = question(req.body?.message);
     const { chatId, document } = chat;
@@ -189,6 +213,7 @@ export function createApp(db = database, ai = gemini) {
   }));
 
   app.use((req, res) => res.status(404).json({ error: "Route not found." }));
+  // Client ko saaf error do, logs mein request ya credentials mat likho.
   app.use((err, req, res, next) => {
     if (err instanceof RequestError) return res.status(err.status).json({ error: err.message });
     if (err.code === "LIMIT_FILE_SIZE" || err.type === "entity.too.large")
@@ -204,11 +229,13 @@ export function createApp(db = database, ai = gemini) {
   return app;
 }
 
+// Server start karne se pehle env aur DB check karo.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  for (const key of ["MONGODB_URI", "GEMINI_API_KEY", "GEN_MODEL", "EMBED_MODEL"]) {
+  for (const key of ["MONGODB_URI", "GEMINI_API_KEY", "GEN_MODEL", "EMBED_MODEL", "JWT_SECRET", "FRONTEND_URL", "GEOCODING_URL", "FORECAST_URL", "PORT"]) {
     if (!process.env[key]?.trim()) throw new Error(`Set ${key} in backend/.env`);
   }
+  const app = createApp();
   await database.connectDB();
-  const port = process.env.PORT || 4000;
-  createApp().listen(port, () => console.log(`DocMind API at http://localhost:${port}`));
+  const port = Number(process.env.PORT);
+  app.listen(port, () => console.log(`DocMind API listening on port ${port}`));
 }

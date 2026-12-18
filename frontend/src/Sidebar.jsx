@@ -1,6 +1,7 @@
 ﻿import { useState } from "react";
-import { Plus, UploadCloud, FileText, MessageSquare, X, CircleHelp, ChevronDown, Trash2 } from "lucide-react";
+import { Plus, UploadCloud, FileText, MessageSquare, X, CircleHelp, ChevronDown, Trash2, LogOut } from "lucide-react";
 
+// Auth aur chat ke liye ek hi DocMind logo banao.
 export function Mark() {
   return <svg className="mark" viewBox="0 0 36 36" aria-hidden="true">
     <rect width="36" height="36" rx="11" fill="currentColor"/>
@@ -11,9 +12,11 @@ export function Mark() {
   </svg>;
 }
 
-export default function Sidebar({ chats, activeId, newChat, switchChat, askDelete,
+// User aur chat list se desktop sidebar ya mobile drawer banao.
+export default function Sidebar({ user, logout, chats, activeId, newChat, switchChat, askDelete,
   doc, busy, removeDocument, browse, choose, close }) {
   const [over, setOver] = useState(false);
+  const initials = user.name.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join("").toUpperCase();
   const full = chats.length >= 2;
   const limit = "Max 2 chats. Delete one to start a new one.";
   return <aside>
@@ -24,6 +27,7 @@ export default function Sidebar({ chats, activeId, newChat, switchChat, askDelet
       {full && <span role="tooltip">{limit}</span>}
     </div>
     <h2>Chats</h2>
+    {/* Account ki chats aur unke delete controls dikhao. */}
     <nav aria-label="Chats" className="chat-list">
       {chats.map(chat => <div key={chat.chatId} className={"chat-row" + (activeId === chat.chatId ? " active" : "")}>
         <button className="chat-select" disabled={!!busy} onClick={() => switchChat(chat.chatId)}
@@ -36,6 +40,7 @@ export default function Sidebar({ chats, activeId, newChat, switchChat, askDelet
           title="Delete chat" aria-label={"Delete chat " + chat.title}><Trash2 size={16}/></button>
       </div>)}
     </nav>
+    {/* Sirf active chat ki file ke controls dikhao. */}
     <h2>Document</h2>
     {doc && <div className="file">
       <FileText/><div><strong title={doc.name}>{doc.name}</strong>
@@ -55,6 +60,12 @@ export default function Sidebar({ chats, activeId, newChat, switchChat, askDelet
       <summary><CircleHelp size={18}/>How it works<ChevronDown size={16}/></summary>
       <p>Ask anything in general chat. Upload a file to get answers from its text. Remove it to return to general chat.</p>
       <p>Keep up to two chats. Adding, replacing or removing a file clears only that chat’s messages.</p>
+    </details>
+    {/* Naam dabane par logout ka option kholo. */}
+    <details className="account">
+      <summary><span className="avatar" aria-hidden="true">{initials}</span>
+        <span title={user.name}>{user.name}</span><ChevronDown size={16}/></summary>
+      <button onClick={() => logout()}><LogOut size={16}/>Logout</button>
     </details>
   </aside>;
 }

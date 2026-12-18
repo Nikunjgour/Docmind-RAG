@@ -1,5 +1,6 @@
 ﻿import { ArrowUpRight, Lightbulb, PenLine, Compass, ListChecks, BookOpen, MessagesSquare } from "lucide-react";
 
+// Mode ke hisaab se alag example sawaal rakho.
 const general = [
   [Lightbulb, "Explain a topic", "How do solar panels work?"],
   [PenLine, "Help me write", "Draft a friendly thank-you email."],
@@ -11,7 +12,8 @@ const document = [
   [MessagesSquare, "Study guide", "What questions can I use to review this document?"],
 ];
 
-function Illustration() {
+// Welcome aur auth page ke liye document ki drawing dikhao.
+export function Illustration() {
   return <svg className="illustration" viewBox="0 0 174 118" fill="none" aria-hidden="true">
     <ellipse cx="87" cy="107" rx="40" ry="4" fill="currentColor" opacity=".09"/>
     <g stroke="#282427" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
@@ -30,6 +32,7 @@ function Illustration() {
   </svg>;
 }
 
+// Active file ke hisaab se greeting aur example buttons do.
 export default function Welcome({ doc, send, busy }) {
   return <section className="welcome">
     <Illustration/>

@@ -1,16 +1,16 @@
 ﻿import { useEffect, useRef, useState } from "react";
-import { Menu, Moon, Sun, X, FileText } from "lucide-react";
+import { Menu, X, FileText } from "lucide-react";
 import { loadChats, request, upload } from "./api";
+import { useAuth } from "./Auth";
 import Sidebar from "./Sidebar";
 import { Conversation, Composer } from "./Chat";
 import "@fontsource-variable/inter/index.css";
 import "./App.css";
 
-const activeKey = "docmind-active-chat";
-const system = window.matchMedia("(prefers-color-scheme: dark)");
-
+// Verified user ke liye chats, active chat aur drafts alag rakho.
 export default function App() {
-  const [dark, setDark] = useState(() => (localStorage.getItem("docmind-theme") || (system.matches ? "dark" : "light")) === "dark");
+  const { user, logout, themeButton } = useAuth();
+  const activeKey = "docmind-active-chat:" + user.id;
   const [chats, setChats] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const active = chats.find(chat => chat.chatId === activeId);
@@ -31,20 +31,18 @@ export default function App() {
   const picker = useRef(null);
   const input = useRef(null);
 
+  // Pehli baar account ki list aur last active chat kholo.
   useEffect(() => {
     load();
-    const sync = () => {
-      if (!localStorage.getItem("docmind-theme")) setDark(system.matches);
-    };
-    system.addEventListener("change", sync);
-    return () => system.removeEventListener("change", sync);
   }, []);
+  // Success message thodi der baad hatao.
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => setNotice(""), 4000);
     return () => clearTimeout(id);
   }, [notice]);
 
+  // Action chalate waqt controls lock karo aur errors UI ko do.
   async function run(action, task) {
     setBusy(action);
     setError("");
@@ -52,6 +50,7 @@ export default function App() {
     try {
       await task();
     } catch (err) {
+      // Doosre tab mein chat badle toh fresh list se screen milao.
       if ([404, 409, 412].includes(err.status)) {
         try {
           await openChat(await loadChats(), activeId);
@@ -66,10 +65,12 @@ export default function App() {
     }
   }
 
+  // Updated summary ko list mein isi chat ki jagah rakho.
   function updateChat(updated) {
     setChats(list => list.map(item => item.chatId === updated.chatId ? updated : item));
   }
 
+  // List aur ID se conversation kholo, purane chat ka draft bachao.
   async function openChat(list, id) {
     const selected = list.find(item => item.chatId === id) ?? list[0];
     const { chat, messages: history } = await request("/chats/" + selected.chatId + "/messages");
@@ -82,15 +83,18 @@ export default function App() {
     if (chat.chatId !== activeId) setDraft(drafts.current.get(chat.chatId) ?? "");
   }
 
+  // Account ki saved ID se history restore karo.
   function load() {
     run("loading", async () => openChat(await loadChats(), localStorage.getItem(activeKey)));
   }
 
+  // Chuni hui ID se chat badlo aur mobile menu band karo.
   function switchChat(id) {
     drawer.current.close();
     run("switch", () => openChat(chats, id));
   }
 
+  // Nayi chat banao aur uske khaali messages dikhao.
   function newChat() {
     drawer.current.close();
     run("new", async () => {
@@ -99,12 +103,14 @@ export default function App() {
     });
   }
 
+  // Chuni hui chat ka naam confirmation mein dikhao.
   function askDelete(chat) {
     drawer.current.close();
     setDeleting(chat);
     deleteDialog.current.showModal();
   }
 
+  // Confirmation milne par chat hatao aur bachi hui chat kholo.
   function deleteChat() {
     deleteDialog.current.close();
     run("delete", async () => {
@@ -121,6 +127,7 @@ export default function App() {
     });
   }
 
+  // File badalne par active chat ka draft aur messages hatao.
   function clear() {
     setMessages([]);
     setDraft("");
@@ -128,6 +135,7 @@ export default function App() {
     requestAnimationFrame(() => input.current?.focus());
   }
 
+  // Current revision match ho toh file hata kar general mode dikhao.
   function removeDocument() {
     drawer.current.close();
     run("remove", async () => {
@@ -137,6 +145,7 @@ export default function App() {
     });
   }
 
+  // Selected file ka size aur type check karo, replacement par poochho.
   function choose(files) {
     if (!files.length || busy || doc === undefined) return;
     drawer.current.close();
@@ -151,6 +160,7 @@ export default function App() {
     confirm.current.showModal();
   }
 
+  // File upload karo aur nayi summary dikhao.
   function submitFile(file) {
     setProgress(0);
     run("upload", async () => {
@@ -161,6 +171,7 @@ export default function App() {
     });
   }
 
+  // Message bhejo, reply dikhao aur failure par draft lautao.
   function send(value) {
     const message = value.trim();
     if (!message || busy || doc === undefined) return;
@@ -181,12 +192,12 @@ export default function App() {
     });
   }
 
+  // File picker kholo aur busy hone par controls lock rakho.
   const browse = () => picker.current.click();
   const locked = busy || (doc === undefined ? "offline" : "");
-  const sidebar = <Sidebar {...{ chats, activeId, newChat, switchChat, askDelete, doc, busy: locked,
+  const sidebar = <Sidebar {...{ user, logout, chats, activeId, newChat, switchChat, askDelete, doc, busy: locked,
     removeDocument, choose, browse }} close={() => drawer.current.close()} />;
-  const themeLabel = dark ? "Switch to light mode" : "Switch to dark mode";
-  return <div className="app" data-theme={dark ? "dark" : "light"}>
+  return <>
     <input ref={picker} type="file" hidden accept=".pdf,.txt" onChange={e => {
       choose(e.target.files);
       e.target.value = "";
@@ -195,6 +206,7 @@ export default function App() {
     <dialog className="drawer" aria-label="Chat menu" ref={drawer} onClick={e => {
       if (e.target === drawer.current) drawer.current.close();
     }}>{sidebar}</dialog>
+    {/* Delete aur file replacement ke alag confirmation dialogs hain. */}
     <dialog className="confirm" ref={deleteDialog} aria-labelledby="delete-title" onClose={() => setDeleting(null)}>
       <h2 id="delete-title">Delete chat?</h2>
       <p>Delete “{deleting?.title}” and all its messages and files? This can’t be undone.</p>
@@ -213,10 +225,7 @@ export default function App() {
         <span className="badge" title={doc?.name}>{doc ? <FileText size={15}/> : doc === null && <i/>}
           <span>{busy === "loading" ? "Connecting…" : doc === undefined ? "Disconnected" : doc ? "Chatting with: " + doc.name : "General chat"}</span>
         </span>
-        <button className="icon theme" title={themeLabel} aria-label={themeLabel} onClick={() => {
-          localStorage.setItem("docmind-theme", dark ? "light" : "dark");
-          setDark(!dark);
-        }}>{dark ? <Sun/> : <Moon/>}</button>
+        {themeButton}
       </header>
       {doc === undefined ? <section className="connection">
         {busy ? <p role="status">Connecting to DocMind…</p> : <>
@@ -236,5 +245,5 @@ export default function App() {
         <Composer {...{ draft, setDraft, busy: locked, input, send, browse, doc }}/>
       </footer>
     </main>
-  </div>;
+  </>;
 }

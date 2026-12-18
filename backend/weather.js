@@ -1,4 +1,4 @@
-// WMO weather codes from https://open-meteo.com/en/docs
+﻿// Open-Meteo ke WMO codes ko aasaan description mein badlo.
 const conditions = {
   0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast",
   45: "Fog", 48: "Freezing fog",
@@ -13,12 +13,14 @@ const conditions = {
   97: "Severe thunderstorm", 99: "Thunderstorm with heavy hail",
 };
 
+// City ke naam se aaj ka weather ya clear error do.
 export async function getWeather(city, fetchData = fetch) {
   if (typeof city !== "string" || !city.trim() || city.length > 150)
     return { error: "Please specify a city for the weather lookup." };
 
-  // Both requests share one deadline, including reading the response bodies.
+  // Dono requests aur unke response ko padhne ke liye kul paanch second hain.
   const signal = AbortSignal.timeout(5000);
+  // URL se JSON lo aur HTTP failure par error do.
   async function read(url) {
     const response = await fetchData(url, { signal });
     if (!response.ok) throw new Error("Open-Meteo request failed");
@@ -26,7 +28,8 @@ export async function getWeather(city, fetchData = fetch) {
   }
 
   try {
-    const geo = new URL("https://geocoding-api.open-meteo.com/v1/search");
+    // Pehla matching city aur uske coordinates dhoondo.
+    const geo = new URL(process.env.GEOCODING_URL);
     geo.searchParams.set("name", city.trim());
     geo.searchParams.set("count", "1");
     const location = await read(geo);
@@ -37,7 +40,8 @@ export async function getWeather(city, fetchData = fetch) {
     if (!name || !Number.isFinite(latitude) || !Number.isFinite(longitude))
       throw new Error("Incomplete location");
 
-    const url = new URL("https://api.open-meteo.com/v1/forecast");
+    // Coordinates se local time ke hisaab se forecast lo.
+    const url = new URL(process.env.FORECAST_URL);
     url.search = new URLSearchParams({
       latitude, longitude, timezone: "auto",
       current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
