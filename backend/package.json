@@ -2,7 +2,11 @@
   "name": "rag-backend",
   "version": "1.0.0",
   "type": "module",
-  "scripts": { "dev": "node --watch server.js", "start": "node server.js" },
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "test": "node --test"
+  },
   "dependencies": {
     "@google/genai": "^3.8.0",
     "cors": "^2.8.6",

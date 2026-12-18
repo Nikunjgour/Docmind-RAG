@@ -1,91 +1,55 @@
-# DocMind RAG
+﻿# DocMind RAG
 
-Upload a PDF or text file, ask questions, and get answers based only on that document, with the source chunks and similarity scores shown.
+Phase A adds a two-mode chat API. Without a file, Gemini answers general questions. With a file, it searches the current PDF or TXT and answers from that document. The existing frontend still uses the single-question form. The chat redesign is Phase B.
 
-Built with **Express**, **MongoDB Vector Search**, **Gemini** and **React (Vite)**.
+## Run locally
 
-## How it works
+Use Node.js 22.13+ or 24 and the existing Atlas database. Keep the existing **chunks_vector_index** on **chunks.embedding** (768 dimensions, cosine). Startup checks that it is queryable. No database or search index creation is needed.
 
-**Upload:** file → extract text → split into chunks → Gemini embeddings (768 dimensions) → save in MongoDB
+In the ignored backend/.env, keep MONGODB_URI (including the existing database name), GEMINI_API_KEY, GEN_MODEL (a Gemini model with function calling), EMBED_MODEL (the existing embedding model supporting 768 dimensions and retrieval tasks) and PORT (default 4000). Never commit credentials.
 
-**Ask:** question → embedding → MongoDB `$vectorSearch` (top 3 chunks) → Gemini writes the answer from those chunks → answer + sources
+In one terminal run the backend.
 
-If the best chunk's score is below `MIN_SCORE`, the app replies "not found in the document" without calling the AI.
-
-## Tech stack
-
-| Part     | Tool                                                                         |
-| -------- | ---------------------------------------------------------------------------- |
-| Backend  | Node.js, Express, Mongoose, Multer, pdf-parse                                |
-| Database | MongoDB Atlas (or the `mongodb-atlas-local` Docker image) with Vector Search |
-| AI       | Gemini API (`gemini-embedding-001` for embeddings, Gemini for answers)       |
-| Frontend | React + Vite                                                                 |
-
-## Setup
-
-**Requirements:** Node.js 22+, a [Gemini API key](https://aistudio.google.com), and a MongoDB Atlas cluster (free tier works) or Docker Desktop.
-
-### 1. Database
-
-**Option A: MongoDB Atlas.** Create a free cluster, add your IP under Network Access, and copy the connection string.
-
-**Option B: Docker (local).**
-
-```bash
-docker compose up -d
-```
-
-### 2. Backend
-
-```bash
+```sh
 cd backend
 npm install
-```
-
-Create `backend/.env`:
-
-```env
-PORT=4000
-MONGODB_URI=mongodb+srv://USER:PASSWORD@cluster0.xxxxx.mongodb.net/rag_app
-GEMINI_API_KEY=your_gemini_key
-GEN_MODEL=gemini-3.8-flash
-```
-
-For Docker use `MONGODB_URI=mongodb://localhost:27017/ragdb?directConnection=true`.
-
-```bash
+npm test
 npm run dev
 ```
 
-Wait for `Vector index ready`. The collection and vector index are created automatically.
+In another terminal run the frontend.
 
-### 3. Frontend
-
-```bash
+```sh
 cd frontend
 npm install
+npm run build
 npm run dev
 ```
 
-Open http://localhost:5173
+Open http://localhost:5173. The current form expects http://localhost:4000. The backend runs directly in Node and needs no compilation. Use `node --check server.js` in backend for a syntax check.
 
 ## API
 
-| Method | Endpoint                   | Description                                                   |
-| ------ | -------------------------- | ------------------------------------------------------------- |
-| GET    | `/`                        | Health check                                                  |
-| POST   | `/upload`                  | Upload a `.pdf` or `.txt` file (form-data, field name `file`) |
-| GET    | `/search?question=...&k=3` | Returns the closest chunks with scores                        |
-| POST   | `/ask`                     | Body: `{ "question": "..." }`. Returns `answer` and `sources` |
-| DELETE | `/reset`                   | Deletes all saved chunks                                      |
+| Method | Path | Input | Response |
+|---|---|---|---|
+| GET | /health or / | — | {status: "ok"} (process check) |
+| POST | /upload | Multipart field file, PDF or UTF-8 TXT up to 10 MB | {file, pageCount, chunksSaved, skipped} |
+| GET | /document | — | {file, pageCount, chunksSaved} or null |
+| DELETE | /document or /reset | — | {mode: "general"} |
+| POST | /chat or /ask | JSON {sessionId, message} | {answer, sources, toolsUsed, mode} |
+| GET | /search | question, optional k (1–10, default 3) | Array of {source, page, content, score} |
+| DELETE | /chat/:sessionId | — | {cleared: true} |
 
-## Tuning
+Use a stable session ID of 1–128 letters, digits, hyphens or underscores. Messages can contain up to 4,000 characters. Legacy /ask also accepts {question} without memory. Errors return {error}. The API allows 60 requests per IP per minute. A concurrent chat or change can return 409. Retry after the active operation finishes.
 
-- `MIN_SCORE` in `backend/server.js` (default `0.75`): lower it if correct questions get "not found", raise it if unrelated questions get answered. Use `/search` to check the scores.
-- Chunk size and overlap are in `backend/chunker.js` (default 500 / 100).
+## How it works
 
-## Notes
+- One file is shared across sessions. Upload again after upgrading to populate page metadata. The first successful upload replaces all legacy chunks. Removing the document also clears all chunks. Use only the intended project database.
+- Matching SHA-256 hashes skip indexing. Otherwise the server extracts numbered pages (TXT is one page), splits around paragraphs and sentences with a 500-character target and about 100 characters of overlap, then embeds each chunk. A transaction deletes the previous data before inserting the replacement. File changes clear chat histories. Scans without text need OCR.
+- Each session keeps ten recent messages. In document mode Gemini writes a search query from the conversation. The server requires a top-three score of at least 0.75 before allowing a grounded answer. It can provide the first page and metadata or read up to ten pages per call. The loop allows five model turns. Sources are vector matches. Page reads have no independent similarity score.
+- If evidence is missing, the intended reply is “I couldn't find that in your document. Remove the PDF to chat about anything else.” Check /search for low scores. Broad summaries may miss the threshold. Atlas indexing can lag briefly after upload.
+- This is a local, unauthenticated project. File text and messages are sent to Gemini. Use non-sensitive samples. Large documents can take time and consume embedding quota.
 
-- Uploading the same file twice saves duplicate chunks. Call `DELETE /reset` first.
-- Scanned PDFs (images only) are not supported because there is no text to extract.
-- Never commit your `.env` file.
+## Phase A checks
+
+Run npm test in backend for offline tests with simulated services. For live checks, use an API client with the same sessionId on each turn. Try a general follow-up, upload docs/sample.txt twice, ask about refunds, then ask an unrelated question. Replace it with a multi-page PDF and verify sources and toolsUsed. Clear the session, then remove the file and verify general chat returns.
