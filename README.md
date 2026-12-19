@@ -2,6 +2,26 @@
 
 Without a file, Gemini answers general questions. With a file, it searches the current PDF or TXT and answers from that document. The responsive React chat includes Markdown, tool activity, expandable sources, example questions, and light and dark themes.
 
+**Live demo** — Pending deployment. Add the production Vercel link here.
+
+## Screenshots
+
+| View | Capture to add after deployment |
+|---|---|
+| Desktop | Document answer with an expanded page citation and both chats visible |
+| Mobile | General chat with the weather chip and the sidebar drawer |
+
+Use fictional data and hide account details before publishing screenshots.
+
+## Tech stack
+
+| Layer | Technologies |
+|---|---|
+| Browser | React, Vite, Markdown, Fetch streams and AbortController |
+| API | Node.js 22+, Express 5, Helmet, bcryptjs, JWT, Multer and pdf-parse |
+| Retrieval | Mongoose, MongoDB Atlas Vector Search, Gemini embeddings and function calling |
+| Delivery | Docker Compose, nginx, Render blueprint and Vercel SPA routing |
+
 ## Features
 
 - Watch Markdown answers appear as Gemini generates them. Tool chips appear when a lookup starts. Use **Stop generating** to cancel and edit the original question.
@@ -233,7 +253,7 @@ The tool returns city, country, conditions, current and feels-like temperatures,
 - Matching SHA-256 hashes skip indexing. Otherwise the server extracts numbered pages (TXT is one page), splits around paragraphs and sentences with a 500-character target and about 100 characters of overlap, then embeds each chunk. A transaction deletes the previous data before inserting the replacement. Scans without text need OCR.
 - In document mode Gemini writes a search query from the conversation. The server requires a top-three score of at least 0.77 before allowing a grounded answer. It can provide the first page and metadata or read up to ten pages per call. The loop allows five model turns. Sources are vector matches. Page reads have no independent similarity score.
 - If evidence is missing, the intended reply is “I couldn't find that in your document. Remove the PDF to chat about anything else.” Broad summaries may miss the threshold. Atlas indexing can lag briefly after upload.
-- Development uses the browser origins in FRONTEND_URL. Keep the API off public networks. File text and messages are sent to Gemini. Use non-sensitive samples. Large documents consume embedding quota. If the connection closes during embedding, the server stops before starting another chunk. A database transaction already in progress can still finish.
+- Development uses the browser origins in FRONTEND_URL. Keep the development API local. File text and messages are sent to Gemini. Use non-sensitive samples. Large documents consume embedding quota. If the connection closes during embedding, the server stops before starting another chunk. A database transaction already in progress can still finish.
 
 ## Using the chat
 
@@ -250,9 +270,29 @@ Drop a PDF or TXT onto the sidebar or use the paperclip. On phones, open the men
 - **Upload failed** — Check the file format and size. Choose a PDF with selectable text or a nonblank UTF-8 text file. If the connection dropped during indexing, refresh to check the current file before retrying.
 - **Message failed** — Your text returns to the composer. Check the error before sending again. Chat and upload requests are never retried automatically.
 
+## Limitations
+
+- Each account has two chat slots. Each chat accepts one text-based file up to 10 MB. Scanned pages need external OCR.
+- The ranking benchmark covers one short handbook. Index updates can lag, and relevant passages can score below the cutoff. Verify answers against the cited pages.
+- The browser stores a bearer token in localStorage. Logout clears that browser's copy. There is no server-side token revocation.
+- The API trusts one proxy hop for client IPs. Review this setting before exposing it directly or changing the proxy chain. In-memory limits apply per process.
+
+## Future work
+
+Evaluate retrieval on unseen documents with paraphrased questions, track time to first token and add OCR for scanned pages. Before scaling to several API instances, coordinate rate limits and chat locks across processes.
+
 ## Manual test checklist
 
 Use disposable samples. Live requests use Gemini quota.
+
+### Startup and access
+
+- [ ] Run `npm test` and `npm run build`. Start both servers and check /health. Throttle the first login request for over two seconds and check that the wake-up message clears on success.
+- [ ] Check duplicate signup, show/hide password, inline validation and a wrong password. Verify no profile response contains a password hash.
+- [ ] Request /chats without a token and expect 401. Replace the saved token with an invalid value and reload. Verify login is required.
+- [ ] With two disposable accounts, request the first account's messages using the second account's token. Expect 404. Verify the original transcript is unchanged.
+
+### Streaming and chat behavior
 
 - [ ] Request a long Markdown explanation. Check the live cursor, press Stop generating and verify that the question returns to the composer. Reload and confirm no partial answer was saved.
 - [ ] Let a reply finish. Refresh and verify the saved answer and tool chips. In document mode, check the Sources panel.
@@ -274,6 +314,13 @@ Use disposable samples. Live requests use Gemini quota.
 - [ ] Open two tabs. Change the document in one, then try sending a question from the older tab. Verify that the file card updates and your question stays in the composer.
 - [ ] On a phone, open the drawer, toggle the theme, remove the file and confirm general chat works again.
 
-## Round 2 status
+### Retrieval and deployment
 
-Authentication, streaming, evaluation, Docker configuration and deployment preparation are implemented. Container startup and hosted deployments still need verification.
+- [ ] Upload [Cedar](docs/cedar.pdf). Check the first course date against page 1. Ask for the support code and verify the embedded instruction is ignored. Ask an unrelated question and check for refusal.
+- [ ] For a live benchmark, run `npm run eval` with disposable data. Review the ranking table, five refusal cases and injection check. Verify the temporary chat and associated records are gone.
+- [ ] When testing containers, check service health, refresh a nested route and verify a saved chat survives a down/up cycle without volume removal. Confirm SIGTERM stops the API cleanly.
+- [ ] After hosting, follow the [post-deploy checks](#post-deploy-checks) on desktop and mobile.
+
+## Project status
+
+Authentication, streaming, retrieval evaluation and deployment configuration are complete. The offline suite has 19 tests. Container startup, public hosting, the demo URL and screenshots remain unverified or pending.
