@@ -14,7 +14,7 @@ function cleanEmail(value) {
 }
 
 // Bcrypt 72 bytes tak padhta hai, isliye lambe password ko chupchaap kaatna nahi hai.
-function validPassword(value) {
+export function validPassword(value) {
   return typeof value === "string" && Array.from(value).length >= 8 && !bcrypt.truncates(value);
 }
 
@@ -26,7 +26,7 @@ export function createAuth(db, secret) {
 
   // Account ID ko saat din ke liye sign karo aur public profile ke saath token do.
   function session(user) {
-    const token = jwt.sign({}, secret, { subject: String(user._id), algorithm: "HS256", expiresIn: "7d" });
+    const token = jwt.sign({ version: user.tokenVersion ?? 0 }, secret, { subject: String(user._id), algorithm: "HS256", expiresIn: "7d" });
     return { token, user: profile(user) };
   }
 
@@ -39,8 +39,10 @@ export function createAuth(db, secret) {
     } catch {
       return res.status(401).json({ error: "Please log in again." });
     }
+    if (claims.role) return res.status(403).json({ error: "User account required." });
     const user = typeof claims.sub === "string" && claims.exp && await db.userById(claims.sub);
-    if (!user) return res.status(401).json({ error: "Please log in again." });
+    if (user?.blocked) return res.status(403).json({ error: "Account blocked." });
+    if (!user || (claims.version ?? 0) !== (user.tokenVersion ?? 0)) return res.status(401).json({ error: "Please log in again." });
     req.user = profile(user);
     req.userId = req.user.id;
     next();
@@ -57,7 +59,7 @@ export function createAuth(db, secret) {
       return res.status(400).json({ error: "Use at least 8 characters and at most 72 bytes for your password." });
     try {
       const passwordHash = await bcrypt.hash(password, 12);
-      const user = await db.createUser({ name: name.trim(), email, passwordHash });
+      const user = await db.createUser({ name: name.trim(), email, passwordHash, lastLoginAt: new Date() });
       res.status(201).json(session(user));
     } catch (err) {
       // Ek saath do signup aayein tab bhi unique email index duplicate rokega.
@@ -79,6 +81,9 @@ export function createAuth(db, secret) {
       return res.status(401).json(invalid);
     }
     if (!await bcrypt.compare(password, user.passwordHash)) return res.status(401).json(invalid);
+    // Block ya reset saath mein hua ho toh purane password se token mat do.
+    if (user.blocked || !await db.recordLogin(user._id, user.passwordHash))
+      return res.status(403).json({ error: "Account unavailable." });
     res.json(session(user));
   });
 

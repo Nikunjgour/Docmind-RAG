@@ -20,6 +20,7 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - docs/sample.txt — refund and course test data.
 - backend/.env and backend/.env.example — ignored settings and tracked template.
 - backend/auth.js — signup, login, profile, bcryptjs and seven-day HS256 JWT middleware.
+- backend/admin.js and backend/admin.test.js — env-only operator, two-hour role JWT, lockout, management API and offline tests. backend/db.js owns audit and analytics.
 - backend/package.json — server dependencies and scripts.
 - backend/package-lock.json — pinned server dependencies.
 - backend/server.js — Express routes, uploads and startup.
@@ -49,6 +50,9 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/invalid tokens, 404 for foreign chats. The UI sends X-Document-Revision (revision or general) on changes to existing chats. No legacy unscoped routes.
 - POST /auth/signup {name,email,password} → 201 {token,user}. POST /auth/login {email,password} → {token,user}. GET /auth/me → {user}. Auth limit 10/IP/min.
 - GET /health → {status:"ok"}.
+- POST /admin/auth/login {email,password} → {token}. Five attempts per IP per minute, 15-minute lockout after five failures. ADMIN_EMAIL and ADMIN_PASSWORD are backend only, optional, 12+ characters in production. Set via backend/.env, Compose root .env or Render.
+- Admin bearer only — GET /admin/stats, /admin/system, /admin/logs, /admin/users, /admin/users/:id, /admin/chats, /admin/chats/:chatId/messages. Lists return {items,total,page,limit}. GET users/chats supports search.
+- PATCH /admin/users/:id/block or /unblock. POST /admin/users/:id/reset-password {password} or {} for one-time generated response. DELETE /admin/users/:id or /admin/chats/:chatId cascades transactionally.
 - GET /chats → summaries, auto-create if empty. POST /chats → 201 summary or 409 when full.
 - DELETE /chats/:chatId → remaining summaries, auto-create after last deletion.
 - GET /chats/:chatId/messages → {chat,messages} for the current transcript.
@@ -58,6 +62,7 @@ Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/inval
 - Errors {error}. Unknown or foreign chat 404, busy chat 409, stale document 412. FRONTEND_URL allowlist, 60 requests/IP/min.
 
 ## Storage and decisions
+- users also has blocked, lastLoginAt, tokenVersion and chatSequence. Check block and version per request. Chat creation writes the owner in the transaction to serialize against deletion. chats stores messageCount and toolCounts. Startup fills missing counters. adminLogs stores action, target, timestamp and ip. Admin can read private messages. No admin credential record.
 - users stores name, email (lowercase unique), passwordHash (bcryptjs), createdAt. No hashes in responses.
 - chats holds chatId (UUID), userId, title, createdAt, updatedAt, document (null or name, pages, hash, revision). Two possible internal _id slots per user enforce the limit. New public UUID on reuse. Title from first 30 characters or filename.
 - sessions keyed by _id=chatId. Store full current messages with role, text, mode, sources and toolsUsed. Send only the last ten messages to Gemini.
@@ -69,6 +74,7 @@ Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/inval
 - Gemini writes search_document query from history. Top 3, best score >= MIN_SCORE 0.77 plus PDF-only prompt, read_pages (max 10) and get_document_overview. Five model turns max. Preserve thought signatures.
 
 ## Commands and status
+Admin Phase A — Backend implemented. Stop for user verification before Phase B React UI, then Phase C final docs and config. No live Atlas changes during offline testing.
 backend/.env needs PORT, MONGODB_URI, GEMINI_API_KEY, GEN_MODEL, EMBED_MODEL, JWT_SECRET, FRONTEND_URL, GEOCODING_URL and FORECAST_URL. See the two .env.example files. Keep the existing chunks_vector_index and its definition.
 Install once in root, backend and frontend with npm install. Run npm run dev from rag-js to launch both servers together. Ctrl+C stops both. Root npm test runs backend tests and npm run build builds the UI. Use node --check for JS files.
 frontend/.env requires VITE_API_URL.

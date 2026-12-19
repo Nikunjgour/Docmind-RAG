@@ -150,6 +150,7 @@ function memoryDB() {
       return user;
     },
     // Login ke liye email se record do.
+    recordLogin: () => true,
     userByEmail: email => users.get(email),
     // Profile lookup mein test ke do accounts bhi allow karo.
     userById: id => [...users.values()].find(user => user._id === id)

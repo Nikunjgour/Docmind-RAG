@@ -38,6 +38,9 @@ Use fictional data and hide account details before publishing screenshots.
 
 ```mermaid
 flowchart TD
+    Operator[Admin API client] -->|Separate login| Admin[Env credentials and 2-hour admin JWT]
+    Admin -->|Role check| Manage[Admin routes]
+    Manage -->|Audit actions, query counters and manage accounts| Atlas
     Host[nginx or Vercel] -->|Static SPA| UI
     API -->|Mongoose| Atlas
     UI[React + Vite] -->|Sign up or log in| Auth[Express auth + bcryptjs]
@@ -63,6 +66,18 @@ flowchart TD
     API -->|SSE tools, text and sources| UI
     API -->|Save completed turn| Atlas
 ```
+
+## Admin Panel
+
+The backend supports one operator. The React screens at `/admin/login` and `/admin` are planned for the next phase. For now use an HTTP client. Set `ADMIN_EMAIL` and a unique random `ADMIN_PASSWORD` in backend/.env, then restart the API. In production use at least 12 characters. Missing settings or a short production password disable admin access with a warning. User login continues to work.
+
+Send JSON email and password to `POST /admin/auth/login` without a bearer header. Use the returned token only on admin endpoints. It expires in two hours. The backend compares a fixed-length password digest against a bcrypt hash created at startup. No admin account is stored in MongoDB. The login limit is five attempts per IP per minute. Five failures within that window lock the IP for 15 minutes. This state is local to the API process.
+
+**Privacy** — The operator can read full conversations, cited passages and document names. Tell users before collecting sensitive information. Limit access to authorized support work. The adminLogs collection records login results and authorized action attempts with target ID, timestamp and IP. It omits bodies, passwords and tokens. A logged request does not prove the change succeeded.
+
+Blocking denies new logins and subsequent protected requests. Unblocking restores access to unexpired tokens. Resetting a password invalidates existing user tokens. A generated password appears once in the response and remains valid until reset again. Deliver it privately. Account and chat deletions permanently remove associated documents and history.
+
+Dashboard totals cover currently stored chats. Each completed turn adds two messages and counts its recorded tools. File changes clear that chat's counters. Active users signed in or registered in the last seven days. Signup buckets use UTC. Collection counts are estimates. Database size is in bytes and may be null if the database restricts statistics.
 
 ## Evaluation
 
@@ -107,6 +122,7 @@ For a fresh checkout, copy `backend/.env.example` to `backend/.env` and `fronten
 | Variable | File | Value |
 |---|---|---|
 | `NODE_ENV` | backend/.env | development locally, production on Render and Compose |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | backend/.env | Optional operator credentials, server only. Set both in the root .env for Compose |
 | `EVAL_PDF` | backend/.env | Optional path for the live benchmark |
 | `MONGODB_URI` | backend/.env | Atlas connection string including the existing database name |
 | `GEMINI_API_KEY` | backend/.env | Gemini API key |
@@ -168,6 +184,7 @@ Deploy the API first, then the UI, then update CORS. Keep secrets on Render. Use
 
 | Render setting | Value |
 |---|---|
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Set both under Render → Environment to enable admin access, then redeploy. Never set them in Vercel. Leave both unset to disable |
 | `MONGODB_URI`, `GEMINI_API_KEY`, `JWT_SECRET` | Private Atlas URI, Gemini key and unique random signing secret. Supply through the dashboard |
 | `GEN_MODEL`, `EMBED_MODEL` | Use the working backend values. Keep the embedding model consistent with stored vectors |
 | `FRONTEND_URL` | Initially use the local frontend origin from the example. Replace after deploying Vercel |
@@ -190,6 +207,7 @@ Deploy the API first, then the UI, then update CORS. Keep secrets on Render. Use
 
 - `backend/server.js` wires up Express, request limits, authenticated chat routes and upload handling.
 - `backend/auth.js` validates signup and login, hashes passwords, issues tokens and checks bearer credentials.
+- `backend/admin.js` handles operator access, management routes and audit calls. `backend/admin.test.js` covers these paths offline. Storage and analytics live in `backend/db.js`.
 - `backend/db.js` owns user and chat storage, transactions and vector queries.
 - `backend/ai.js`, `chunker.js` and `weather.js` handle Gemini tools, text splitting and weather.
 - `backend/server.test.js` exercises the API with in-memory accounts and mocked external services.
@@ -211,6 +229,18 @@ Send `Authorization: Bearer <token>` to `/auth/me` and all chat routes, includin
 
 | Method | Path | Input | Response |
 |---|---|---|---|
+| POST | /admin/auth/login | {email, password} | {token} or 401, 429, 503 |
+| GET | /admin/stats | Admin bearer | User, chat, message, tool, signup and database metrics |
+| GET | /admin/system | Admin bearer | Mongo and vector status, Gemini configured flag, Node version and uptime |
+| GET | /admin/users | search, page, limit | {items, total, page, limit} with account and activity counts |
+| GET | /admin/users/:id | Admin bearer | User summary and chats |
+| PATCH | /admin/users/:id/block or /admin/users/:id/unblock | Admin bearer | {blocked} |
+| POST | /admin/users/:id/reset-password | {password} or {} | {ok} plus temporaryPassword only if generated |
+| DELETE | /admin/users/:id | Admin bearer | {ok} after cascade |
+| GET | /admin/chats | search by title or filename, page, limit | Paginated chats with owners and message counts |
+| GET | /admin/chats/:chatId/messages | Admin bearer | {messages} for support |
+| DELETE | /admin/chats/:chatId | Admin bearer | {ok} after cleanup |
+| GET | /admin/logs | page, limit | Paginated audit entries, newest first |
 | POST | /auth/signup | {name, email, password} | 201 {token, user} or 409 for duplicate email |
 | POST | /auth/login | {email, password} | {token, user} |
 | GET | /auth/me | Bearer token | {user} |
@@ -323,4 +353,4 @@ Use disposable samples. Live requests use Gemini quota.
 
 ## Project status
 
-Authentication, streaming, retrieval evaluation and deployment configuration are complete. The offline suite has 19 tests. Container startup, public hosting, the demo URL and screenshots remain unverified or pending.
+Authentication, streaming, retrieval evaluation, deployment configuration and the admin backend are implemented. Admin screens and the final admin documentation review are pending. Container startup, public hosting, the demo URL and screenshots remain unverified or pending.

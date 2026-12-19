@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import express from "express";
 import cors from "cors";
+import { createAdmin } from "./admin.js";
 import helmet from "helmet";
 import { createAuth } from "./auth.js";
 import multer from "multer";
@@ -109,7 +110,7 @@ export async function indexFile(file, chat, db = database, ai = gemini, cancelle
 }
 
 // DB, AI aur JWT secret se Express app taiyaar karo.
-export function createApp(db = database, ai = gemini, secret = process.env.JWT_SECRET) {
+export function createApp(db = database, ai = gemini, secret = process.env.JWT_SECRET, env = process.env) {
   const app = express();
   // Render ke ek proxy hop ke peeche asli request IP se rate limit lagao.
   app.set("trust proxy", 1);
@@ -129,11 +130,13 @@ export function createApp(db = database, ai = gemini, secret = process.env.JWT_S
   // Bina login ke server status do.
   app.get("/health", (req, res) => res.json({ status: "ok" }));
   // Login aur chat ke private responses browser cache mein mat rakho.
-  app.use(["/auth", "/chats"], (req, res, next) => {
+  app.use(["/auth", "/chats", "/admin"], (req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
   });
   // Har IP ko ek minute mein das auth requests do. Upload padhne se pehle bhi login check karo.
+  // Admin ke liye alag login aur role check rakho.
+  app.use("/admin", createAdmin(db, secret, env));
   app.use("/auth", rateLimit(10), auth.router);
   app.use("/chats", auth.requireUser);
 
