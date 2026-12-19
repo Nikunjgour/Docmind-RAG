@@ -9,7 +9,9 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - AGENTS.md — project memory and phase handoff.
 - README.md — setup and API guide.
 - .gitignore — excludes dependencies, build output and secrets.
-- docker-compose.yml — legacy Atlas Local service, unused for this upgrade.
+- docker-compose.yml — Atlas Local 8, API and nginx. Root ignored .env requires GEMINI_API_KEY and JWT_SECRET. Optional MONGODB_URI, API_PORT, WEB_PORT and service overrides.
+- backend/Dockerfile and frontend/Dockerfile with .dockerignore files — Node 22 Alpine builds and non-root API health check. frontend/nginx.conf serves the SPA.
+- render.yaml and frontend/vercel.json — Render backend blueprint and Vercel SPA routing. Deploy API first, UI second, then update FRONTEND_URL.
 - backend/eval/questions.json — 11 answerable questions and five off-topic checks.
 - backend/eval/run-eval.js — temporary chat, real ingestion and retrieval, cleanup and Markdown report.
 - backend/eval/metrics.js and metrics.test.js — pure ranking and aggregate metrics with offline tests.
@@ -77,4 +79,5 @@ Known issues — Atlas indexing can lag. Logout clears local storage credentials
 After each completed round 2 phase, run install, build, tests and syntax checks, update docs, check the staged files for secrets, commit that phase separately and push to origin/main. Verify the remote commit before reporting success. Continue to the next task after verifying the push.
 Give each commit a distinct, descriptive title based on the actual feature or fix. Omit phase labels and numbers from commit messages.
 Retrieval evaluation — npm run eval uses live services and the existing index. Run only with a disposable sample. EVAL_PDF is optional and relative to backend. Baseline cutoff 0.75 admitted a false answer, so the same small set was used to tune the cutoff to 0.77. See README for numbers.
-Next — Docker and deployment setup, then final docs and resume bullets.
+Deployment setup — Helmet, one trusted proxy hop, graceful shutdown, slow-auth notice and container configuration. NODE_ENV=production on Render and Compose. Use npm 10 to maintain the backend lockfile for Node 22. Container startup and hosted deployment remain unverified. Do not start Docker for this task.
+Next — Final documentation and resume bullets.

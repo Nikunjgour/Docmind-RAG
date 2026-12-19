@@ -386,6 +386,15 @@ test("local browser origins work and unrelated websites cannot modify the docume
 
   const res = await fetch(url, { headers: { origin } });
   assert.equal(res.headers.get("access-control-allow-origin"), origin);
+  // Deploy mein Helmet headers aur JWT preflight dono zaroori hain.
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.has("x-powered-by"), false);
+  const preflight = await fetch(url.replace("/health", "/chats"), {
+    method: "OPTIONS", headers: { origin, "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "Authorization,Content-Type,X-Document-Revision" },
+  });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get("access-control-allow-headers"), /authorization/i);
   const denied = await fetch(url.replace("/health", "/chats/test"), { method: "DELETE", headers: { origin: origin.replace("localhost","unlisted.invalid") } });
   assert.equal(denied.status, 403);
   assert.equal(writes, 0);

@@ -32,7 +32,10 @@ export async function request(path, method = "GET", body, { signal, revision, on
       ...(revision && { "X-Document-Revision": revision }),
     },
     body: JSON.stringify(body),
-  }).catch(() => { throw new TypeError(offline); });
+  }).catch(() => {
+    if (signal?.reason?.name === "TimeoutError") throw new Error("DocMind took too long to respond. Please retry.");
+    throw new TypeError(offline);
+  });
   checkSession(response.status, token);
   // Chat ka SSE body incrementally padho. Validation errors aur baaki routes JSON hi hain.
   if (response.ok && onEvent) {
@@ -53,7 +56,8 @@ export async function request(path, method = "GET", body, { signal, revision, on
 export async function loadInitial(path) {
   for (const delay of [0, 500, 1000, 2000, 3000]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-    const signal = AbortSignal.timeout(8000);
+    // Render ke pehle request ko cold start ke liye zyada samay do.
+    const signal = AbortSignal.timeout(90000);
     try {
       return await request(path, "GET", undefined, { signal });
     } catch (err) {

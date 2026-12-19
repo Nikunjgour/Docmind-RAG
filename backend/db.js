@@ -88,6 +88,11 @@ export async function connectDB() {
   console.log("Vector index ready");
 }
 
+// Server ki requests khatam hone par Mongo connection band karo.
+export function disconnectDB() {
+  return mongoose.disconnect();
+}
+
 // Account ID se usi ke chats creation order mein laao.
 export function listChats(userId) {
   return Chat.find({ userId }).sort({ createdAt: 1 }).lean();

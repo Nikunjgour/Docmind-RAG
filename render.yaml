@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: docmind-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEN_MODEL
+        sync: false
+      - key: EMBED_MODEL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: GEOCODING_URL
+        value: https://geocoding-api.open-meteo.com/v1/search
+      - key: FORECAST_URL
+        value: https://api.open-meteo.com/v1/forecast

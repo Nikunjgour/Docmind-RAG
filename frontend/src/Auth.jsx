@@ -22,6 +22,20 @@ function validate({ name, email, password }, signup) {
   return errors;
 }
 
+// Server ko uthne mein waqt lage toh do second baad status dikhao.
+function WakeNotice({ active }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setSlow(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlow(true), 2000);
+    return () => clearTimeout(timer);
+  }, [active]);
+  return active && slow ? <p role="status">Server is waking up, please wait...</p> : null;
+}
+
 // Login aur signup ka form ek jaisa hai. Signup ke liye naam bhi lo.
 function AuthPage({ signup, onSuccess, expired, themeButton }) {
   const [visible, setVisible] = useState(false);
@@ -46,7 +60,8 @@ function AuthPage({ signup, onSuccess, expired, themeButton }) {
     setPending(true);
     try {
       const body = signup ? values : { email: values.email, password: values.password };
-      onSuccess(await request(signup ? "/auth/signup" : "/auth/login", "POST", body));
+      onSuccess(await request(signup ? "/auth/signup" : "/auth/login", "POST", body,
+        { signal: AbortSignal.timeout(90000) }));
     } catch (error) {
       setErrors({ form: error.message });
     } finally {
@@ -91,6 +106,7 @@ function AuthPage({ signup, onSuccess, expired, themeButton }) {
         <button className="primary" disabled={pending}>
           {pending ? "Please wait…" : signup ? "Create account" : "Log in"}<ArrowRight size={18}/>
         </button>
+        <WakeNotice active={pending}/>
         <p className="auth-link">{signup ? "Already have an account?" : "New to DocMind?"}{" "}
           <a href={signup ? "/login" : "/signup"}>{signup ? "Log in" : "Sign up"}</a></p>
       </form>
@@ -193,7 +209,7 @@ export function AuthProvider({ children }) {
     <div className="app" data-theme={dark ? "dark" : "light"}>
       {checking ? <section className="connection">
         {failure ? <><p role="alert">{failure}</p><button className="primary" onClick={restore}>Retry</button></>
-          : <p role="status">Opening DocMind…</p>}
+          : <><p role="status">Opening DocMind…</p><WakeNotice active/></>}
       </section> : user ? children :
         <AuthPage signup={location.pathname === "/signup"} onSuccess={enter} expired={expired} themeButton={themeButton}/>}
     </div>

@@ -4,3 +4,6 @@
 !.env.example
 
 frontend/dist/
+.vercel/
+*.pem
+*.key

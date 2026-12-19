@@ -18,6 +18,8 @@ Without a file, Gemini answers general questions. With a file, it searches the c
 
 ```mermaid
 flowchart TD
+    Host[nginx or Vercel] -->|Static SPA| UI
+    API -->|Mongoose| Atlas
     UI[React + Vite] -->|Sign up or log in| Auth[Express auth + bcryptjs]
     Auth <-->|Unique email and password hash| Atlas[(MongoDB Atlas)]
     Auth -->|7-day JWT and profile| UI
@@ -84,6 +86,8 @@ For a fresh checkout, copy `backend/.env.example` to `backend/.env` and `fronten
 
 | Variable | File | Value |
 |---|---|---|
+| `NODE_ENV` | backend/.env | development locally, production on Render and Compose |
+| `EVAL_PDF` | backend/.env | Optional path for the live benchmark |
 | `MONGODB_URI` | backend/.env | Atlas connection string including the existing database name |
 | `GEMINI_API_KEY` | backend/.env | Gemini API key |
 | `GEN_MODEL` | backend/.env | Generation model supporting function calling |
@@ -115,7 +119,52 @@ Open http://localhost:5173. Look for `[api]` and `[ui]` in the logs. Press Ctrl+
 
 Run `npm test` for offline backend tests and `npm run build` for the production frontend build from the same folder.
 
+## Docker
+
+With Docker Compose v2 and Linux containers, create an ignored **root** `.env` beside `docker-compose.yml`. Set `GEMINI_API_KEY` and a fresh `JWT_SECRET` there. Compose supplies model, port and endpoint defaults. It does not load the two development .env files.
+
+~~~sh
+docker compose config --quiet
+docker compose up --build
+~~~
+
+Wait for the vector index and API health check, then open http://localhost:8080 and http://localhost:4000/health. MongoDB Atlas Local 8 runs on the internal network. Its primary health check gates API startup. The Node 22 Alpine API runs as the node user. The frontend build passes only the public API origin to Vite and serves the resulting SPA through nginx.
+
+Set `MONGODB_URI` in the root .env to use the existing Atlas database instead. The local service still starts but receives no app data. Override `API_PORT` or `WEB_PORT` for port conflicts. For custom origins set `VITE_API_URL` and `FRONTEND_URL` together. Rebuild after changes. The model and weather variables above are also supported.
+
+- Inspect startup with `docker compose ps` and `docker compose logs backend mongo`.
+- Stop with Ctrl+C and run `docker compose down` to remove containers while keeping volumes.
+- **Destructive local reset** with `docker compose down -v` deletes this project's local Mongo data, configuration and search volumes. Back up first. External Atlas data stays intact.
+
+## Deployment
+
+Deploy the API first, then the UI, then update CORS. Keep secrets on Render. Use HTTPS origins without paths or trailing slashes.
+
+1. **Atlas** — Open the existing project, select Database Access and verify the application database user. Under Database, choose Connect, Drivers and copy the URI with the existing database name. Encode special characters in credentials. In Network Access, choose IP Access List, Add IP Address. Prefer the ranges from Render's service menu under Connect → Outbound once available. For temporary setup only, `0.0.0.0/0` allows connections from **every IPv4 address**. Set an expiry, use strong unique credentials and replace the entry with the service ranges promptly. See [Render outbound ranges](https://render.com/docs/outbound-ip-addresses) and [Atlas access lists](https://www.mongodb.com/docs/atlas/security/ip-access-list/).
+2. **Render** — Dashboard → New → Blueprint → connect GitHub → select the repository and main branch → review [render.yaml](render.yaml). Supply the prompted values below and apply. For manual setup choose Web Service, Node, root `backend`, build `npm install`, start `npm start`, health path `/health`. See [Blueprint settings](https://render.com/docs/blueprint-spec).
+3. **Verify the API** — Check the logs for “Vector index ready” and open the service URL with `/health` appended. Expect HTTP 200 and `{"status":"ok"}`. Copy the origin alone.
+4. **Vercel** — Add New → Project → import the same repository → select Vite → set Root Directory to `frontend`, Build Command to `npm run build` and Output Directory to `dist`. Under Environment Variables set `VITE_API_URL` to the Render origin, then Deploy. Copy the stable production origin. [Vite routing on Vercel](https://vercel.com/docs/frameworks/frontend/vite) uses the rewrite in frontend/vercel.json.
+5. **Finish on Render** — Service → Environment → replace the temporary `FRONTEND_URL` with the Vercel origin → save and redeploy. Separate any additional trusted origins with commas. Rebuild Vercel whenever the public API origin changes.
+
+| Render setting | Value |
+|---|---|
+| `MONGODB_URI`, `GEMINI_API_KEY`, `JWT_SECRET` | Private Atlas URI, Gemini key and unique random signing secret. Supply through the dashboard |
+| `GEN_MODEL`, `EMBED_MODEL` | Use the working backend values. Keep the embedding model consistent with stored vectors |
+| `FRONTEND_URL` | Initially use the local frontend origin from the example. Replace after deploying Vercel |
+| `NODE_ENV`, `NODE_VERSION`, `PORT` | Blueprint sets production and Node 22. Render supplies the port |
+| `GEOCODING_URL`, `FORECAST_URL` | Blueprint supplies the Open-Meteo endpoints from backend/.env.example |
+
+### Post-deploy checks
+
+- [ ] Refresh /signup and /login directly, create a disposable account and restore it after reload.
+- [ ] Check authenticated streaming, cancellation, a cited PDF answer and logout. Confirm a second account cannot read the first chat.
+- [ ] Check the browser's Network panel for successful OPTIONS requests. For CORS errors compare the exact browser origin against Render's list and verify the API URL in the deployed build.
+- [ ] For 401, sign in again and verify the bearer header and stable signing secret. For a cold start, wait for the wake-up message and check /health before retrying.
+- [ ] If Mongo times out, check Atlas IP entries against all Render outbound ranges, database credentials and index permissions. Remove temporary broad access.
+
 ## Project structure
+
+- `docker-compose.yml`, both Dockerfiles and .dockerignore files, and `frontend/nginx.conf` define local packaging. `render.yaml` and `frontend/vercel.json` configure hosting.
 
 - `backend/eval/` contains labeled questions, the runner, ranking functions, tests and reports.
 
@@ -227,4 +276,4 @@ Use disposable samples. Live requests use Gemini quota.
 
 ## Round 2 status
 
-Account authentication, streaming and retrieval evaluation are implemented. Docker, deployment setup and final polish remain.
+Authentication, streaming, evaluation, Docker configuration and deployment preparation are implemented. Container startup and hosted deployments still need verification.

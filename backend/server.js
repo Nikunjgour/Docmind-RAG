@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import { createAuth } from "./auth.js";
 import multer from "multer";
 import { PDFParse } from "pdf-parse";
@@ -110,6 +111,9 @@ export async function indexFile(file, chat, db = database, ai = gemini, cancelle
 // DB, AI aur JWT secret se Express app taiyaar karo.
 export function createApp(db = database, ai = gemini, secret = process.env.JWT_SECRET) {
   const app = express();
+  // Render ke ek proxy hop ke peeche asli request IP se rate limit lagao.
+  app.set("trust proxy", 1);
+  app.use(helmet());
   const auth = createAuth(db, secret);
   const origins = new Set(process.env.FRONTEND_URL?.split(",").map(value => value.trim()).filter(Boolean));
   app.use(cors({
@@ -281,5 +285,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const app = createApp();
   await database.connectDB();
   const port = Number(process.env.PORT);
-  app.listen(port, () => console.log(`DocMind API listening on port ${port}`));
+  const server = app.listen(port, () => console.log(`DocMind API listening on port ${port}`));
+
+  // Deploy ya Ctrl+C par naye requests roko. Active streams ko khatam hone ka samay do.
+  let stopping = false;
+  // Signal milne par ek baar HTTP aur Mongo connections band karo.
+  async function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    const deadline = setTimeout(() => server.closeAllConnections(), 24000);
+    deadline.unref();
+    await new Promise(resolve => server.close(resolve));
+    clearTimeout(deadline);
+    await database.disconnectDB();
+  }
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
 }
