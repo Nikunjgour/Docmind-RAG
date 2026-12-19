@@ -1,0 +1,124 @@
+/* Chat ke theme colors se admin workspace banao. */
+.ops { --good:#107451; background:var(--side); font-size:14px }
+.ops[data-theme=dark] { --good:#73d7b0 }
+.ops small,.ops p { color:var(--muted); font-weight:400 }
+.ops small { font-size:12px }
+.ops h2 { font-size:17px; letter-spacing:-.45px }
+.ops h1 { font-size:32px }
+.ops .icon { width:36px; height:36px }
+.ops nav { background:var(--bg); border-right:1px solid var(--line); display:flex; flex-direction:column; padding:30px 18px 22px; width:225px; flex:none }
+.ops nav small { margin:38px 12px 12px; text-transform:uppercase; letter-spacing:1.3px; font-size:10px; font-weight:650 }
+.ops nav button { padding:13px; justify-content:start; width:100%; color:var(--muted); margin-bottom:4px }
+.ops nav button:hover { background:var(--weak) }
+.ops nav [aria-current] { background:var(--tint); color:var(--accent) }
+.ops nav>button { margin-top:auto }
+.ops main { overflow:auto; display:block }
+.ops-content { max-width:1300px; padding:38px clamp(22px,4vw,62px); margin:auto; animation:appear .22s both }
+.ops-title,.ops-row,.ops-actions,.ops-pages,.ops-search { display:flex; align-items:center; gap:8px }
+.ops-title { margin-bottom:28px }
+.ops-title p { margin-top:6px }
+.ops-title>div { margin-right:auto }
+.ops-title button { background:var(--bg); border:1px solid var(--line) }
+.ops-row { justify-content:space-between }
+.ops-card,.ops-login form { background:var(--bg); border:1px solid var(--line); box-shadow:var(--shadow); border-radius:18px; padding:22px; min-width:0 }
+.ops-grid,.ops-metrics { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:16px }
+.ops-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:16px }
+.ops-metrics .ops-row { color:var(--muted); font-weight:550 }
+.ops-metrics svg { color:var(--accent) }
+.ops-metrics strong { display:block; font-size:32px; letter-spacing:-1px; margin:12px 0 2px; font-weight:640; overflow-wrap:anywhere }
+.ops-card>p { margin-top:6px }
+.ops-line { padding:12px 0; border-bottom:1px solid var(--line) }
+.ops-line:last-of-type { margin-bottom:12px }
+.ops-pill { background:color-mix(in srgb,var(--good) 10%,transparent); color:var(--good); padding:4px 9px; border-radius:22px; font-size:12px; font-weight:550; text-transform:capitalize }
+.ops-pill[data-warn=true] { color:var(--accent); background:var(--tint) }
+
+/* Signup aur tools ki bars ko actual count ke hisaab se bharo. */
+.ops-chart { height:167px; display:flex; gap:2%; margin:12px 0 8px; text-align:center }
+.ops-chart>div { flex:1; min-width:0; display:flex; flex-direction:column; justify-content:end; gap:5px; font-size:11px }
+.ops-chart i { display:block; border-radius:5px 5px 1px 1px; background:linear-gradient(var(--brand),#ffae84) }
+.ops-chart small { height:18px; font-size:11px }
+.ops-tool { font-size:13px; margin-top:16px; text-transform:capitalize }
+.ops-tool>div+div { height:7px; background:var(--weak); margin-top:6px; border-radius:6px }
+.ops-tool i { display:block; height:100%; border-radius:6px; background:var(--brand) }
+.ops-counts { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:22px }
+.ops-counts>div { display:grid; background:var(--side); padding:12px; border-radius:10px; gap:4px }
+
+/* Search aur pages ko table scroll ke bahar rakho. */
+.ops-list { padding:0; overflow:hidden }
+.ops-list>.ops-row { padding:18px }
+.ops-search { border:1px solid var(--line); padding:10px 12px; color:var(--muted); border-radius:10px; min-width:0; width:min(70%,340px) }
+.ops-search:focus-within { border-color:var(--brand) }
+.ops-search input { width:100%; min-width:0; background:none; color:var(--ink); border:0; outline:none; font:inherit }
+.ops-scroll { overflow:auto }
+.ops table { border-collapse:collapse; width:100%; text-align:left; font-size:13px }
+.ops th,.ops td { border-block:1px solid var(--line); padding:15px 14px; white-space:nowrap }
+.ops th { font-size:12px; background:var(--side); color:var(--muted); font-weight:550 }
+.ops td:first-child,.ops th:first-child { padding-left:20px }
+.ops td small,.ops-chat small { display:block; margin-top:3px }
+.ops-link { font-weight:650; text-align:left; color:var(--accent); white-space:normal; min-width:124px; max-width:250px; overflow-wrap:anywhere; justify-content:start }
+.ops-link:hover { text-decoration:underline }
+.ops-actions { justify-content:flex-end; gap:5px }
+.ops-actions .icon { height:32px; width:32px }
+.ops-actions svg { width:17px }
+.ops-actions>.icon:last-child { color:var(--accent) }
+.ops-pages { justify-content:end; padding:10px 16px; font-size:13px }
+.ops-empty { text-align:center; padding:54px 12px }
+.ops-skeleton { height:200px; border-radius:18px; background:linear-gradient(110deg,var(--weak) 35%,var(--line),var(--weak) 65%); background-size:250% 100%; animation:ops-load 1.4s infinite }
+@keyframes ops-load { to { background-position:-160% 0 } }
+.ops-toast { position:fixed; right:22px; bottom:22px; background:var(--ink); color:var(--bg); border-radius:12px; padding:14px 22px; max-width:90vw; animation:appear .2s both }
+
+/* Detail drawer aur risky action ka confirmation alag rakho. */
+.ops-panel { width:min(92vw,430px); padding:24px; border-radius:18px; overflow-wrap:anywhere }
+.ops-panel>.ops-row { margin-bottom:18px }
+.ops-panel form { padding:0; display:grid; gap:15px; border:none; box-shadow:none }
+.ops-panel .ops-actions button,.ops-panel>.primary { padding:11px 16px; margin-top:8px }
+.ops-danger { background:#b62d22; color:white }
+.ops-panel code { display:block; user-select:all; padding:14px; margin:16px 0; background:var(--weak) }
+.ops-drawer { height:100dvh; max-height:100dvh; margin:0 0 0 auto; border-radius:16px 0 0 16px; width:min(96vw,510px) }
+.ops-chat,.ops-message { display:block; background:var(--weak); text-align:left; padding:14px; margin:14px 0; border-radius:14px }
+.ops-chat { display:flex; justify-content:space-between; width:100% }
+.ops-chat:hover { background:var(--tint) }
+.ops-message>div { white-space:pre-wrap; margin:7px 0 }
+.ops-message>b { color:var(--accent) }
+.ops-message details { margin-top:10px }
+
+/* Login card aur mobile navigation ko chhoti screen par fit karo. */
+.ops-login { width:100%; overflow:auto; display:grid; grid-template-columns:1fr auto; grid-template-rows:auto 1fr; padding:26px; background:radial-gradient(ellipse at 50% 60%,var(--tint),transparent 70%) }
+.ops-login form { display:grid; gap:18px; grid-column:1/-1; width:min(100%,418px); place-self:center; padding:34px; margin:28px 0; animation:appear .3s both }
+.ops-symbol { background:var(--tint); color:var(--accent); border-radius:14px; display:grid; place-items:center; width:48px; height:48px }
+.ops-symbol svg { width:26px; height:26px }
+@media(max-width:1050px) {
+  .ops-metrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .ops-grid { grid-template-columns:1fr }
+}
+@media(max-width:780px) {
+  .ops { flex-direction:column }
+  .ops nav { width:100%; display:grid; grid-template-columns:1fr auto; padding:10px 12px; border:0; border-bottom:1px solid var(--line) }
+  .ops nav>.brand { font-size:19px }
+  .ops nav small { display:none }
+  .ops nav>button { grid-area:1/2; margin:0 }
+  .ops nav>div:last-of-type { grid-column:1/-1; display:flex; margin-top:8px }
+  .ops nav button { justify-content:center; font-size:12px; padding:8px 2px; margin:0; gap:5px }
+  .ops nav>div button { flex-direction:column }
+  .ops-content,.ops-login { padding:18px 14px }
+  .ops-title { margin-bottom:18px }
+  .ops h1 { font-size:26px }
+  .ops-title p { font-size:12px }
+  .ops-login form { padding:24px }
+  .ops-metrics,.ops-grid { gap:10px }
+  .ops-card:not(.ops-list) { padding:15px }
+  .ops-metrics .ops-row { font-size:12px }
+  .ops-metrics strong { font-size:26px; margin-top:6px }
+  .ops-counts { grid-template-columns:repeat(2,1fr) }
+  .ops-list>.ops-row { padding:12px }
+  .ops-search input { font-size:16px }
+  .ops-list table,.ops-list tbody,.ops-list tr { display:block }
+  .ops-list thead { position:absolute; clip-path:inset(100%); width:1px; height:1px; overflow:hidden }
+  .ops-list tr { padding:12px 16px; border-block-start:1px solid var(--line) }
+  .ops-list td,.ops-list td:first-child { display:block; padding:5px 0; white-space:normal; overflow-wrap:anywhere; border:none }
+  .ops-list td:before { content:attr(data-label); display:inline-block; min-width:92px; color:var(--muted); font-size:12px }
+  .ops-list td:first-child:has(button):before,.ops-list td:has(.ops-actions):before { display:none }
+  .ops-list td .ops-link { font-size:16px }
+  .ops-actions .icon { width:42px; height:40px; background:var(--weak) }
+}
+@media(prefers-reduced-motion:reduce) { .ops * { animation:none!important } }

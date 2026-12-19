@@ -38,7 +38,7 @@ Use fictional data and hide account details before publishing screenshots.
 
 ```mermaid
 flowchart TD
-    Operator[Admin API client] -->|Separate login| Admin[Env credentials and 2-hour admin JWT]
+    Operator[React admin workspace] -->|Separate login| Admin[Env credentials and 2-hour admin JWT]
     Admin -->|Role check| Manage[Admin routes]
     Manage -->|Audit actions, query counters and manage accounts| Atlas
     Host[nginx or Vercel] -->|Static SPA| UI
@@ -69,7 +69,14 @@ flowchart TD
 
 ## Admin Panel
 
-The backend supports one operator. The React screens at `/admin/login` and `/admin` are planned for the next phase. For now use an HTTP client. Set `ADMIN_EMAIL` and a unique random `ADMIN_PASSWORD` in backend/.env, then restart the API. In production use at least 12 characters. Missing settings or a short production password disable admin access with a warning. User login continues to work.
+The backend supports one operator. Set `ADMIN_EMAIL` and a unique random `ADMIN_PASSWORD` in backend/.env, then restart the API. In production use at least 12 characters. Missing settings or a short production password disable admin access with a warning. User login continues to work.
+
+Open [Admin sign in](http://localhost:5173/admin/login) in development or append `/admin/login` to the hosted frontend origin. The normal chat UI has no admin link. Signing in opens `/admin`. The admin token lives in this tab's sessionStorage under `docmind-admin-token`. Expiry, a rejected session or admin logout returns you to admin login without clearing the normal user token.
+
+- **Dashboard** shows usage totals, daily signups, tool calls, database counts and service health. Use Refresh to fetch current values.
+- **Users** lets you search by email or name. Select a name to inspect the user's chats. Use the row actions to block, unblock, reset a password or delete the account.
+- **Chats** lets you search by title or document name. Select a title to open the read-only transcript. Confirm permanent deletion in the dialog.
+- **Activity log** lists operator actions with local timestamps. Use the page controls to review older entries.
 
 Send JSON email and password to `POST /admin/auth/login` without a bearer header. Use the returned token only on admin endpoints. It expires in two hours. The backend compares a fixed-length password digest against a bcrypt hash created at startup. No admin account is stored in MongoDB. The login limit is five attempts per IP per minute. Five failures within that window lock the IP for 15 minutes. This state is local to the API process.
 
@@ -212,6 +219,7 @@ Deploy the API first, then the UI, then update CORS. Keep secrets on Render. Use
 - `backend/ai.js`, `chunker.js` and `weather.js` handle Gemini tools, text splitting and weather.
 - `backend/server.test.js` exercises the API with in-memory accounts and mocked external services.
 - `frontend/src/Auth.jsx` and `Auth.css` provide the protected workspace, login, signup and session state.
+- `frontend/src/Admin.jsx`, `AdminRecords.jsx`, `adminApi.js` and `Admin.css` provide the separate operator dashboard, tables, dialogs and session handling.
 - `frontend/src/api.js` sends authorized requests and `frontend/src/stream.js` reads SSE frames. `App.jsx`, `Sidebar.jsx`, `Welcome.jsx` and `Chat.jsx` render the workspace.
 
 ## Chats and storage
@@ -353,4 +361,4 @@ Use disposable samples. Live requests use Gemini quota.
 
 ## Project status
 
-Authentication, streaming, retrieval evaluation, deployment configuration and the admin backend are implemented. Admin screens and the final admin documentation review are pending. Container startup, public hosting, the demo URL and screenshots remain unverified or pending.
+Authentication, streaming, retrieval evaluation, deployment configuration and the admin API and UI are implemented. Final admin documentation review is pending. Container startup, public hosting, the demo URL and screenshots remain unverified or pending.

@@ -33,7 +33,8 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - frontend/package-lock.json — pinned UI dependencies.
 - frontend/index.html — Vite entry page.
 - frontend/vite.config.js — React plugin.
-- frontend/src/main.jsx — React mount.
+- frontend/src/main.jsx — React mount and lazy admin routes.
+- frontend/src/Admin.jsx, AdminRecords.jsx, adminApi.js and Admin.css — operator login, dashboard, records, confirmation dialogs, read-only drawers and responsive themes. Keep docmind-admin-token in sessionStorage separate from normal auth. Never link from user UI.
 - frontend/src/App.jsx — mode, requests, theme, replacement dialog and state.
 - frontend/src/App.css — responsive layout, themes and animations.
 - frontend/.env and frontend/.env.example — ignored API origin and tracked template.
@@ -74,7 +75,7 @@ Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/inval
 - Gemini writes search_document query from history. Top 3, best score >= MIN_SCORE 0.77 plus PDF-only prompt, read_pages (max 10) and get_document_overview. Five model turns max. Preserve thought signatures.
 
 ## Commands and status
-Admin Phase A — Backend implemented. Stop for user verification before Phase B React UI, then Phase C final docs and config. No live Atlas changes during offline testing.
+Admin backend and React UI implemented. User requested finishing remaining phases together. Final docs and config review next. No live Atlas changes during offline testing.
 backend/.env needs PORT, MONGODB_URI, GEMINI_API_KEY, GEN_MODEL, EMBED_MODEL, JWT_SECRET, FRONTEND_URL, GEOCODING_URL and FORECAST_URL. See the two .env.example files. Keep the existing chunks_vector_index and its definition.
 Install once in root, backend and frontend with npm install. Run npm run dev from rag-js to launch both servers together. Ctrl+C stops both. Root npm test runs backend tests and npm run build builds the UI. Use node --check for JS files.
 frontend/.env requires VITE_API_URL.
