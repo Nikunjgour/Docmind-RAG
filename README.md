@@ -10,6 +10,8 @@ Without a file, Gemini answers general questions. With a file, it searches the c
 |---|---|
 | Desktop | Document answer with an expanded page citation and both chats visible |
 | Mobile | General chat with the weather chip and the sidebar drawer |
+| Admin dashboard | Signup chart, tool usage and service health with disposable data |
+| Admin on mobile | User detail drawer with a fictional account and sample chats |
 
 Use fictional data and hide account details before publishing screenshots.
 
@@ -24,6 +26,7 @@ Use fictional data and hide account details before publishing screenshots.
 
 ## Features
 
+- Manage accounts and review activity through a separate, optional [Admin Panel](#admin-panel).
 - Watch Markdown answers appear as Gemini generates them. Tool chips appear when a lookup starts. Use **Stop generating** to cancel and edit the original question.
 
 - Sign up or log in with email and password. Reopen your account from another browser and sign out from the sidebar.
@@ -85,6 +88,15 @@ Send JSON email and password to `POST /admin/auth/login` without a bearer header
 Blocking denies new logins and subsequent protected requests. Unblocking restores access to unexpired tokens. Resetting a password invalidates existing user tokens. A generated password appears once in the response and remains valid until reset again. Deliver it privately. Account and chat deletions permanently remove associated documents and history.
 
 Dashboard totals cover currently stored chats. Each completed turn adds two messages and counts its recorded tools. File changes clear that chat's counters. Active users signed in or registered in the last seven days. Signup buckets use UTC. Collection counts are estimates. Database size is in bytes and may be null if the database restricts statistics.
+
+### Operator setup and privacy
+
+1. Choose an operator email and a password unique to this service. Generate a random password locally with `node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"` and save it in a password manager. Keep the values out of Git, screenshots and Vite settings.
+2. Set both variables in the appropriate server environment. A normal signup with the same email has no admin rights. For local development run `npm run dev` at the repository root. For Compose use the root .env and open the frontend on port 8080.
+3. Visit the frontend's `/admin/login` over HTTPS when hosted. Start with a disposable user and compare its chat count with the dashboard. Test access controls using the [operator checklist](#operator-checklist).
+4. Log out on shared machines. Closing the tab clears the tab session. A copied JWT can remain valid until expiry. Rotating `JWT_SECRET` invalidates both user and admin sessions. Changing only the operator password does not revoke existing signed tokens.
+
+Use the message drawer only for an authorized support request. It renders transcript text as read-only content. An operator who resets a password can also gain access to that user's account. Keep audit entries private because IP addresses and target IDs can identify people. Define an audit retention period before deployment. Logs currently persist independently of deleted users and chats.
 
 ## Evaluation
 
@@ -200,6 +212,7 @@ Deploy the API first, then the UI, then update CORS. Keep secrets on Render. Use
 
 ### Post-deploy checks
 
+- [ ] In Render → API service → Environment, verify the two administrator variables if enabled. Save changes and wait for a successful deployment. On Vercel, refresh both admin paths directly. Check for a login screen when signed out and a dashboard after signing in.
 - [ ] Refresh /signup and /login directly, create a disposable account and restore it after reload.
 - [ ] Check authenticated streaming, cancellation, a cited PDF answer and logout. Confirm a second account cannot read the first chat.
 - [ ] Check the browser's Network panel for successful OPTIONS requests. For CORS errors compare the exact browser origin against Render's list and verify the API URL in the deployed build.
@@ -224,6 +237,8 @@ Deploy the API first, then the UI, then update CORS. Keep secrets on Render. Use
 
 ## Chats and storage
 
+- **adminLogs** stores action, target, timestamp and IP. Support reads and change requests are logged before execution. A failed audit write prevents the operation.
+- **User access** uses `blocked`, `lastLoginAt` and `tokenVersion`. Chat creation updates `chatSequence` within its transaction so a concurrent account deletion cannot leave an orphan chat. Startup fills missing message and tool counters on existing account chats without loading document vectors.
 - **users** stores name, unique lowercase email, bcrypt password hash and creation date. The email index is a normal MongoDB index. The vector index definition stays unchanged.
 
 - **chats** stores `chatId`, `userId`, `title`, `createdAt`, `updatedAt` and `document` (null or name, pages, hash and revision). Two possible internal MongoDB keys per user enforce the limit. Each new chat gets a fresh public ID.
@@ -303,6 +318,7 @@ Drop a PDF or TXT onto the sidebar or use the paperclip. On phones, open the men
 
 ## Troubleshooting
 
+- **Admin disabled** — Check both backend values, production password length and the latest restart. A 401 means credentials or the session failed verification. A user token on an admin endpoint returns 403. A 429 after repeated failed logins requires waiting for the lockout to expire.
 - **Disconnected** — The UI retries briefly while the API starts. Check the API logs for `Vector index ready`, verify the backend URL and open http://localhost:4000/health before clicking Retry.
 - **No sources** — Try a question that uses words from the document. Wait briefly for indexing after an upload. Scores measure similarity, not factual accuracy.
 - **Upload failed** — Check the file format and size. Choose a PDF with selectable text or a nonblank UTF-8 text file. If the connection dropped during indexing, refresh to check the current file before retrying.
@@ -322,6 +338,18 @@ Evaluate retrieval on unseen documents with paraphrased questions, track time to
 ## Manual test checklist
 
 Use disposable samples. Live requests use Gemini quota.
+
+### Operator checklist
+
+- [ ] Without admin settings, verify the startup warning, normal user login and disabled admin login. Restore both settings and restart.
+- [ ] Open /admin while signed out. Check the redirect to /admin/login, password visibility, login failure and successful login. Refresh /admin and verify the session survives.
+- [ ] Check /admin/stats with no bearer (401) and with a normal user bearer (403). Confirm an admin bearer on /chats returns 403. Expire the admin session and verify the redirect. Sign in again.
+- [ ] Compare user, file, chat and message counts against disposable records. Confirm 14 UTC signup days, tool counts, service status and collection counts. Check the empty chart on a fresh database.
+- [ ] Search users by name and email. Search chats by title and filename. Try an empty result, change pages and inspect the detail drawer. Verify that messages and citations cannot be edited.
+- [ ] Block a signed-in disposable user. Confirm their next chat request and new login return 403. Unblock and retry. Reset a password manually, then generate one. Confirm the old token fails, the generated value appears once and the new password works.
+- [ ] Cancel each delete dialog before confirming with disposable data. Delete one chat and check its pages, chunks and session disappear. Delete the account and verify its other data disappears while another account remains intact.
+- [ ] Confirm Activity log records reads, changes and failed login attempts without credentials or transcripts. Switch themes and repeat key flows on mobile. Log out and verify the ordinary user session is unaffected.
+- [ ] Last, make five incorrect admin login attempts within a minute on a test instance. Expect 429 on the next attempt and successful login again after 15 minutes.
 
 ### Startup and access
 
@@ -361,4 +389,4 @@ Use disposable samples. Live requests use Gemini quota.
 
 ## Project status
 
-Authentication, streaming, retrieval evaluation, deployment configuration and the admin API and UI are implemented. Final admin documentation review is pending. Container startup, public hosting, the demo URL and screenshots remain unverified or pending.
+Authentication, streaming, retrieval evaluation, deployment configuration and the admin API, UI and documentation are implemented. All 25 offline tests passed. Desktop and mobile Chrome checks used Express with simulated admin storage. Live Atlas admin operations, container startup and hosted deployment remain unverified. Demo and screenshot placeholders await deployment.

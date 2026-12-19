@@ -75,7 +75,7 @@ Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/inval
 - Gemini writes search_document query from history. Top 3, best score >= MIN_SCORE 0.77 plus PDF-only prompt, read_pages (max 10) and get_document_overview. Five model turns max. Preserve thought signatures.
 
 ## Commands and status
-Admin backend and React UI implemented. User requested finishing remaining phases together. Final docs and config review next. No live Atlas changes during offline testing.
+Admin complete — Backend, React UI, env templates, Compose, Render and README operator checklist. Open /admin/login on the frontend. npm install, production build, JS syntax and 25 offline tests passed. Headless Chrome at 1370px and 390px used real Express with simulated storage. Confirmed admin login, themes, filtering, pagination, drawers, block/unblock, generated reset, deletion, audit and logout. Live Atlas admin operations and hosted deployment remain unverified. Use disposable accounts only. Admin logs persist after account removal. Never include IPs, transcripts or credentials in screenshots.
 backend/.env needs PORT, MONGODB_URI, GEMINI_API_KEY, GEN_MODEL, EMBED_MODEL, JWT_SECRET, FRONTEND_URL, GEOCODING_URL and FORECAST_URL. See the two .env.example files. Keep the existing chunks_vector_index and its definition.
 Install once in root, backend and frontend with npm install. Run npm run dev from rag-js to launch both servers together. Ctrl+C stops both. Root npm test runs backend tests and npm run build builds the UI. Use node --check for JS files.
 frontend/.env requires VITE_API_URL.
