@@ -1,5 +1,7 @@
 ﻿# DocMind RAG
 
+New to the codebase? The [Hinglish code guide](docs/CODE_GUIDE.md) follows a request from React to MongoDB and walks through login, upload, chat and admin access.
+
 Without a file, Gemini answers general questions. With a file, it searches the current PDF or TXT and answers from that document. The responsive React chat includes Markdown, tool activity, expandable sources, example questions, and light and dark themes.
 
 **Live demo** — Pending deployment. Add the production Vercel link here.
@@ -225,15 +227,16 @@ Deploy the API first, then the UI, then update CORS. Keep secrets on Render. Use
 
 - `backend/eval/` contains labeled questions, the runner, ranking functions, tests and reports.
 
-- `backend/server.js` wires up Express, request limits, authenticated chat routes and upload handling.
-- `backend/auth.js` validates signup and login, hashes passwords, issues tokens and checks bearer credentials.
-- `backend/admin.js` handles operator access, management routes and audit calls. `backend/admin.test.js` covers these paths offline. Storage and analytics live in `backend/db.js`.
-- `backend/db.js` owns user and chat storage, transactions and vector queries.
-- `backend/ai.js`, `chunker.js` and `weather.js` handle Gemini tools, text splitting and weather.
-- `backend/server.test.js` exercises the API with in-memory accounts and mocked external services.
-- `frontend/src/Auth.jsx` and `Auth.css` provide the protected workspace, login, signup and session state.
-- `frontend/src/Admin.jsx`, `AdminRecords.jsx`, `adminApi.js` and `Admin.css` provide the separate operator dashboard, tables, dialogs and session handling.
-- `frontend/src/api.js` sends authorized requests and `frontend/src/stream.js` reads SSE frames. `App.jsx`, `Sidebar.jsx`, `Welcome.jsx` and `Chat.jsx` render the workspace.
+- `backend/server.js` starts the API and handles shutdown. `backend/src/app.js` sets up Express. `src/config/` loads environment variables and connects to MongoDB.
+- `backend/src/routes/` maps auth, chat, document and admin URLs to matching modules in `src/controllers/`. Controllers read requests and send JSON or SSE responses.
+- `backend/src/middleware/` handles authentication, administrator access, rate limits, file uploads, chat access and errors.
+- `backend/src/services/` contains account rules, chat storage, transactions, admin statistics, document ingestion and the Gemini agent. Follow `documents.js` for uploads and `conversation.js` for streamed replies.
+- `backend/src/models/` contains one Mongoose model per file for User, Chat, Session, Page, Chunk and AdminLog. `src/utils/` contains public chat formatting, request errors and SSE helpers.
+- `backend/server.test.js` and `backend/admin.test.js` exercise the API with isolated Express apps from `backend/fixtures/app.js` and offline substitutes for storage and AI.
+- `frontend/src/main.jsx` chooses between the user app and the lazy-loaded admin app. The screens live in `frontend/src/pages/`.
+- `frontend/src/context/AuthContext.jsx` protects the chat workspace. The hooks in `frontend/src/hooks/` handle sessions, themes, chat state, uploads, replies and admin requests.
+- `frontend/src/components/` contains the conversation, composer, sidebar and dialogs. Its `admin/` subfolder contains dashboard cards, tables and management dialogs.
+- `frontend/src/services/api.js` owns all browser HTTP calls. `services/stream.js` reads SSE frames. Shared and page-specific styles live in `frontend/src/styles/`.
 
 ## Chats and storage
 
@@ -389,4 +392,4 @@ Use disposable samples. Live requests use Gemini quota.
 
 ## Project status
 
-Authentication, streaming, retrieval evaluation, deployment configuration and the admin API, UI and documentation are implemented. All 25 offline tests passed. Desktop and mobile Chrome checks used Express with simulated admin storage. Live Atlas admin operations, container startup and hosted deployment remain unverified. Demo and screenshot placeholders await deployment.
+The backend uses MVC with a service layer. The React app separates pages, components, hooks, context and HTTP services. All 25 offline tests passed. Desktop and mobile checks covered the production React build, Express and a temporary MongoDB replica set. Gemini, vector ranking and external service status were simulated. Live Atlas, live model responses, Docker startup and hosted deployment were not verified during this refactor.

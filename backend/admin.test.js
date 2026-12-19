@@ -1,10 +1,12 @@
+// admin ke HTTP aur service tests bina real APIs ke chalao.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { createApp } from "./server.js";
-import { cascadeUser, signupDays } from "./db.js";
+import { testApp } from "./fixtures/app.js";
+import { cascadeUser } from "./src/services/adminStore.js";
+import { signupDays } from "./src/services/stats.js";
 
 const secret = randomBytes(48).toString("hex");
 const id = randomBytes(12).toString("hex");
@@ -26,7 +28,7 @@ async function fixture(t, config = env) {
     adminChat: key => key === "known" ? { chatId: key } : null,
     history: () => [{ role: "user", text: "sample" }],
   };
-  const server = createApp(db, {}, secret, config).listen(0, "127.0.0.1");
+  const server = testApp(db, {}, secret, config).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
   const { address, port } = server.address();

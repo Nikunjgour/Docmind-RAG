@@ -1,6 +1,7 @@
+// Teen sample sentences ke embeddings ko compare karo.
 import "dotenv/config";
-// .env load hone ke baad ai.js import karo
-const { getEmbedding } = await import("./ai.js");
+// .env load hone ke baad embeddings service import karo
+const { getEmbedding } = await import("./src/services/embeddings.js");
 
 const sentences = [
   "Virat Kohli ne century maari",
@@ -8,8 +9,11 @@ const sentences = [
   "Mujhe biryani bahut pasand hai",
 ];
 
+// Do vectors se cosine similarity ka number nikalo.
 function similarity(a, b) {
-  let dot = 0, sizeA = 0, sizeB = 0;
+  let dot = 0;
+  let sizeA = 0;
+  let sizeB = 0;
   for (let i = 0; i < a.length; i++) {
     dot += a[i] * b[i];
     sizeA += a[i] * a[i];

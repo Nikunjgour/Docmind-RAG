@@ -1,3 +1,4 @@
+// Sample ranks se retrieval metrics ko offline check karo.
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { metrics, rankOf } from "./metrics.js";

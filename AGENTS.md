@@ -17,34 +17,35 @@ Node ESM, Express 5, Mongoose, Atlas Vector Search, Gemini, React and Vite. One 
 - backend/eval/metrics.js and metrics.test.js — pure ranking and aggregate metrics with offline tests.
 - backend/eval/baseline.md and report.md — benchmark runs before and after cutoff adjustment.
 - docs/cedar.pdf — five-page fictional handbook, including untrusted text for the injection check.
+- docs/CODE_GUIDE.md — beginner walkthrough in Hinglish covering folders, MVC, login, uploads, chat, SSE and admin access.
 - docs/sample.txt — refund and course test data.
 - backend/.env and backend/.env.example — ignored settings and tracked template.
-- backend/auth.js — signup, login, profile, bcryptjs and seven-day HS256 JWT middleware.
-- backend/admin.js and backend/admin.test.js — env-only operator, two-hour role JWT, lockout, management API and offline tests. backend/db.js owns audit and analytics.
+- backend/src/app.js — configureApp registers Express middleware and routers. backend/fixtures/app.js supplies isolated apps for server.test.js and admin.test.js.
+- backend/src/config/env.js and db.js — settings, Atlas DNS workaround, Mongo connection and counter preparation.
+- backend/src/models/ — User, Chat, Chunk, Page, Session and AdminLog schemas, one per file.
+- backend/src/routes/ and controllers/ — auth, chats, documents and admin HTTP mapping and request handling.
+- backend/src/middleware/ — auth, requireAdmin, chatAccess, rateLimit, upload and errorHandler.
+- backend/src/services/auth.js, users.js, adminAuth.js, admin.js, adminStore.js and stats.js — account rules, JWTs, lockout, audit, management and dashboard.
+- backend/src/services/chats.js, chatStore.js, storage.js and conversation.js — list updates, chat locks, persistence, transactions and completed replies.
+- backend/src/services/documents.js, chunker.js, embeddings.js and vectorSearch.js — shared ingestion, indexing, retrieval and the existing vector index.
+- backend/src/services/ai.js, agent.js, documentTools.js, streamChat.js and weather.js — Gemini calls, tool loop, streaming and Open-Meteo.
+- backend/src/utils/ — RequestError, publicChat and sse helpers.
 - backend/package.json — server dependencies and scripts.
 - backend/package-lock.json — pinned server dependencies.
-- backend/server.js — Express routes, uploads and startup.
-- backend/db.js — Mongoose storage and vector search.
-- backend/ai.js — Gemini embeddings, tool loop and streamed answer fragments.
-- backend/weather.js — keyless Open-Meteo geocoding and forecast using fetch, WMO descriptions and a shared five-second timeout.
-- backend/chunker.js — text splitting.
+- backend/server.js — startup and graceful shutdown only.
 - backend/embedDemo.js — pre-existing embedding example.
 - frontend/package.json — UI dependencies and scripts.
 - frontend/package-lock.json — pinned UI dependencies.
 - frontend/index.html — Vite entry page.
 - frontend/vite.config.js — React plugin.
 - frontend/src/main.jsx — React mount and lazy admin routes.
-- frontend/src/Admin.jsx, AdminRecords.jsx, adminApi.js and Admin.css — operator login, dashboard, records, confirmation dialogs, read-only drawers and responsive themes. Keep docmind-admin-token in sessionStorage separate from normal auth. Never link from user UI.
-- frontend/src/App.jsx — mode, requests, theme, replacement dialog and state.
-- frontend/src/App.css — responsive layout, themes and animations.
+- frontend/src/pages/ — AuthPage, ChatPage, AdminLogin and AdminPage. Keep /admin paths separate from the user app.
+- frontend/src/context/AuthContext.jsx — shared user profile, logout, theme button and access gate.
+- frontend/src/hooks/ — useLogin, useSession, useTheme, useChats, useDocuments, useReply, useAdminLogin, useAdminData, useAdminSession, useChange and useRecords.
+- frontend/src/components/ — Chat, Sidebar, Welcome, WakeNotice and ChatDialogs. components/admin/ holds Dashboard, Records, Change, Panel, Detail and date formatting.
+- frontend/src/services/api.js — all fetch and upload calls, 401 handling and startup retry. User token in localStorage and docmind-admin-token in sessionStorage stay separate. services/stream.js reads SSE frames.
+- frontend/src/styles/ — App.css, Auth.css and Admin.css.
 - frontend/.env and frontend/.env.example — ignored API origin and tracked template.
-- frontend/src/Auth.jsx — AuthContext, session restore and expiry, login/signup, protected app and theme.
-- frontend/src/Auth.css — responsive auth screens and account menu.
-- frontend/src/api.js — bearer headers, 401 handling, startup retry, scoped requests and upload progress.
-- frontend/src/Sidebar.jsx — chat list, limit tooltip, file controls and help on desktop and mobile.
-- frontend/src/Welcome.jsx — original SVG illustration and mode-specific starters.
-- frontend/src/stream.js — UTF-8 SSE frame reader, errors and completion detection.
-- frontend/src/Chat.jsx — composer, Markdown answers, tools and sources.
 - backend/server.test.js — offline HTTP, chunking and Gemini loop tests.
 
 ## API (JSON unless noted)
@@ -75,6 +76,7 @@ Send Authorization: Bearer <token> on /chats and /auth/me. 401 for missing/inval
 - Gemini writes search_document query from history. Top 3, best score >= MIN_SCORE 0.77 plus PDF-only prompt, read_pages (max 10) and get_document_overview. Five model turns max. Preserve thought signatures.
 
 ## Commands and status
+MVC refactor complete — Docker copies server.js and src. Compose and Render still use backend as their root. Keep docs/CODE_GUIDE.md current. Compared 24 HTTP routes, six schemas, indexes and Gemini prompts with the previous version. Offline suite passed. Desktop and mobile Chrome checks used React, Express and an isolated MongoDB replica with simulated model responses, vector scores and system status. No live provider or Docker verification during the refactor.
 Admin complete — Backend, React UI, env templates, Compose, Render and README operator checklist. Open /admin/login on the frontend. npm install, production build, JS syntax and 25 offline tests passed. Headless Chrome at 1370px and 390px used real Express with simulated storage. Confirmed admin login, themes, filtering, pagination, drawers, block/unblock, generated reset, deletion, audit and logout. Live Atlas admin operations and hosted deployment remain unverified. Use disposable accounts only. Admin logs persist after account removal. Never include IPs, transcripts or credentials in screenshots.
 backend/.env needs PORT, MONGODB_URI, GEMINI_API_KEY, GEN_MODEL, EMBED_MODEL, JWT_SECRET, FRONTEND_URL, GEOCODING_URL and FORECAST_URL. See the two .env.example files. Keep the existing chunks_vector_index and its definition.
 Install once in root, backend and frontend with npm install. Run npm run dev from rag-js to launch both servers together. Ctrl+C stops both. Root npm test runs backend tests and npm run build builds the UI. Use node --check for JS files.

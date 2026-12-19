@@ -1,15 +1,17 @@
+// server ke HTTP aur service tests bina real APIs ke chalao.
 ﻿import test from "node:test";
 import jwt from "jsonwebtoken";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parse } from "dotenv";
 import assert from "node:assert/strict";
-import { ensureVectorIndex } from "./db.js";
-import { createApp } from "./server.js";
-import { readEvents } from "../frontend/src/stream.js";
-import { chat, fallback, streamChat } from "./ai.js";
-import { getWeather } from "./weather.js";
-import { makeChunks } from "./chunker.js";
+import { ensureVectorIndex } from "./src/services/vectorSearch.js";
+import { testApp } from "./fixtures/app.js";
+import { readEvents } from "../frontend/src/services/stream.js";
+import { chat, fallback } from "./src/services/agent.js";
+import { streamChat } from "./src/services/streamChat.js";
+import { getWeather } from "./src/services/weather.js";
+import { makeChunks } from "./src/services/chunker.js";
 
 // Test ki settings example file se lo. Local secret ya API par depend mat karo.
 const settings = parse(readFileSync(new URL("./.env.example", import.meta.url)));
@@ -199,7 +201,7 @@ function memoryDB() {
 // Local server aur memory DB se signup, login, expiry aur rate limit check karo.
 test("auth validates fields, normalizes accounts, signs for seven days and limits attempts", async t => {
   const db = memoryDB();
-  const server = createApp(db, {}, testSecret).listen(0, "127.0.0.1");
+  const server = testApp(db, {}, testSecret).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
   const base = "http://" + server.address().address + ":" + server.address().port;
@@ -255,7 +257,7 @@ test("chat lifecycle, ownership, per-chat files, messages and stale tabs", async
         yield { candidates: [{ content: { parts }, finishReason: "STOP" }] };
       }),
   };
-  const server = createApp(db, ai, testSecret).listen(0, "127.0.0.1");
+  const server = testApp(db, ai, testSecret).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
   // Test account ke signed token ke saath request bhejo aur status check karo.
@@ -380,7 +382,7 @@ test("startup rebuilds only an outdated named vector index and waits for readine
 // Browser origin ki allowlist check karo.
 test("local browser origins work and unrelated websites cannot modify the document", async t => {
   let writes = 0;
-  const server = createApp({ replaceDocument: () => writes++ }, {}, testSecret).listen(0, "127.0.0.1");
+  const server = testApp({ replaceDocument: () => writes++ }, {}, testSecret).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise(resolve => server.once("listening", resolve));
   const url = `http://${server.address().address}:${server.address().port}/health`;
@@ -421,7 +423,7 @@ test("disconnect during embedding stops further calls and preserves the active d
   let calls = 0, writes = 0;
   const db = { ...memoryDB(), findChat: () => ({ chatId: "test", document: null }), replaceDocument: () => writes++ };
   const ai = { async getEmbedding() { calls++; signalStart(); await release; return [1]; } };
-  const app = createApp(db, ai, testSecret);
+  const app = testApp(db, ai, testSecret);
   const { promise: closed, resolve: signalClose } = Promise.withResolvers();
   const server = app.listen(0, "127.0.0.1");
   server.prependOnceListener("request", (req, res) => res.once("close", signalClose));
@@ -481,6 +483,7 @@ test("missing Gemini finish marker fails the turn", async () => {
 
 // Har byte alag bhejkar Unicode, heartbeat aur beech mein toote event ko test karo.
 test("SSE parser handles split UTF-8, error events and missing done", async () => {
+  // Text ko ek-ek UTF-8 byte ki stream mein badlo.
   function bytes(text) {
     return new ReadableStream({ start(controller) {
       for (const byte of new TextEncoder().encode(text)) controller.enqueue(Uint8Array.of(byte));
@@ -507,7 +510,7 @@ test("stream failure and client cancellation leave history unchanged", { timeout
     aborted.resolve();
     return { answer: "partial" };
   }};
-  const server = createApp(db, ai, testSecret).listen(0, "127.0.0.1");
+  const server = testApp(db, ai, testSecret).listen(0, "127.0.0.1");
   t.after(() => { server.close(); server.closeAllConnections(); });
   await new Promise(resolve => server.once("listening", resolve));
   // Local endpoint ko login wala token dekar request bhejo.
